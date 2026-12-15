@@ -1,4 +1,4 @@
-"""OpenAI-compatible LLM & Embedding provider (OpenAI, 9Router, Ollama /v1)."""
+"""OpenAI-compatible LLM & Embedding provider (OpenAI, OpenRouter, CLIProxyAPI, 9Router, Ollama /v1)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,48 @@ import httpx
 import numpy as np
 
 from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
+
+_OPENAI_SUFFIXES = (
+    "/chat/completions",
+    "/embeddings",
+    "/audio/transcriptions",
+    "/models",
+)
+
+
+def normalize_openai_base_url(base_url: str) -> str:
+    """Trim trailing slashes and accidental endpoint suffixes while preserving version/path prefixes."""
+    clean = base_url.strip().rstrip("/")
+    for suffix in _OPENAI_SUFFIXES:
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
+            break
+    return clean
+
+
+def build_openai_headers(base_url: str, api_key: str) -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if "openrouter.ai" in base_url.lower():
+        headers["HTTP-Referer"] = "https://github.com/piyush97/cadence-meeting-intelligence"
+        headers["X-Title"] = "Cadence"
+    return headers
+
+
+def _extract_choice_text(choice: dict) -> str:
+    content = (choice.get("message") or {}).get("content", "")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and item.get("type") in (None, "text", "output_text"):
+                parts.append(str(item.get("text") or ""))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "".join(parts).strip()
+    return str(content or "").strip()
 
 
 class OpenAICompatLLMProvider(LLMProvider):
@@ -19,7 +61,7 @@ class OpenAICompatLLMProvider(LLMProvider):
         timeout: float = 45.0,
     ) -> None:
         self.provider_name = provider_name
-        self.base_url = base_url.rstrip("/")
+        self.base_url = normalize_openai_base_url(base_url)
         self.api_key = api_key
         self.model_name = model_name
         self.timeout = timeout
@@ -30,9 +72,7 @@ class OpenAICompatLLMProvider(LLMProvider):
         temperature: float = 0.2,
         max_tokens: int = 800,
     ) -> LLMResponse:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = build_openai_headers(self.base_url, self.api_key)
 
         payload = {
             "model": self.model_name,
@@ -52,7 +92,7 @@ class OpenAICompatLLMProvider(LLMProvider):
         choices = data.get("choices") or []
         if not choices:
             raise ValueError(f"{self.provider_name} returned empty choices")
-        text = choices[0].get("message", {}).get("content", "").strip()
+        text = _extract_choice_text(choices[0])
         usage = data.get("usage") or {}
         return LLMResponse(
             text=text,
@@ -74,7 +114,7 @@ class OpenAICompatEmbeddingProvider(EmbeddingProvider):
         timeout: float = 30.0,
     ) -> None:
         self.provider_name = provider_name
-        self.base_url = base_url.rstrip("/")
+        self.base_url = normalize_openai_base_url(base_url)
         self.api_key = api_key
         self.model_name = model_name
         self.timeout = timeout
@@ -82,9 +122,7 @@ class OpenAICompatEmbeddingProvider(EmbeddingProvider):
     async def embed(self, texts: list[str]) -> list[np.ndarray]:
         if not texts:
             return []
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = build_openai_headers(self.base_url, self.api_key)
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(
