@@ -406,7 +406,7 @@ export function App() {
               color: 'var(--ink-primary)',
             }}
           >
-            <Mic className="w-3.5 h-3.5" style={{ color: 'var(--accent-danger)' }} />
+            <Mic className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} />
             Record
           </button>
 

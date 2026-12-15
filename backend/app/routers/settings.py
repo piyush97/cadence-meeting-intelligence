@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import time
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Request
 
 from app.db import get_connection
 from app.deps import ProviderConfigDep, SettingsDep
-from app.providers.anthropic_compat import build_anthropic_endpoint
+from app.providers.anthropic_compat import build_anthropic_endpoint, build_anthropic_headers
 from app.providers.factory import (
     build_direct_chat_provider,
     build_direct_embedding_provider,
@@ -229,15 +230,6 @@ async def api_list_provider_models(
     if body.protocol == "local":
         return ProviderModelsResponse(ok=True, models=["extractive-grounded-v1"])
 
-    resolved_key = (body.api_key or "").strip()
-    if not resolved_key:
-        if body.section == "chat":
-            resolved_key = provider_config.chat.api_key
-        elif body.section == "embeddings":
-            resolved_key = provider_config.embeddings.api_key or provider_config.chat.api_key
-        else:
-            resolved_key = provider_config.transcription.api_key or provider_config.chat.api_key
-
     base_url = body.base_url.strip()
     if not base_url:
         if body.protocol == "gemini":
@@ -246,6 +238,34 @@ async def api_list_provider_models(
             base_url = "https://api.anthropic.com"
         else:
             return ProviderModelsResponse(ok=False, error="Enter a Base URL first.")
+
+    def _host(url: str, protocol: str) -> str:
+        u = url.strip()
+        if not u:
+            if protocol == "gemini":
+                return "generativelanguage.googleapis.com"
+            if protocol == "anthropic":
+                return "api.anthropic.com"
+            return ""
+        return urlparse(u).netloc.lower()
+
+    req_host = _host(base_url, body.protocol)
+    resolved_key = (body.api_key or "").strip()
+    if not resolved_key:
+        if body.section == "chat" and req_host == _host(
+            provider_config.chat.base_url, provider_config.chat.protocol
+        ):
+            resolved_key = provider_config.chat.api_key
+        elif body.section == "embeddings":
+            if req_host == _host(provider_config.embeddings.base_url, body.protocol):
+                resolved_key = provider_config.embeddings.api_key
+            elif req_host == _host(provider_config.chat.base_url, provider_config.chat.protocol):
+                resolved_key = provider_config.chat.api_key
+        elif body.section == "transcription":
+            if req_host == _host(provider_config.transcription.base_url, body.protocol):
+                resolved_key = provider_config.transcription.api_key
+            elif req_host == _host(provider_config.chat.base_url, provider_config.chat.protocol):
+                resolved_key = provider_config.chat.api_key
 
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -262,12 +282,7 @@ async def api_list_provider_models(
 
             if body.protocol == "anthropic":
                 url = build_anthropic_endpoint(base_url, "models")
-                headers = {
-                    "Content-Type": "application/json",
-                    "anthropic-version": "2023-06-01",
-                }
-                if resolved_key:
-                    headers["x-api-key"] = resolved_key
+                headers = build_anthropic_headers(resolved_key)
                 resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 raw_items = resp.json().get("data") or []

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import shutil
+from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.ingestion.transcriber import TranscriptionConfigError, transcribe_audio_bytes
+from app.main import create_app
 from app.services.provider_config import (
     ChatProviderConfig,
     EmbeddingProviderConfig,
@@ -120,3 +123,30 @@ async def test_transcribe_raises_clear_error_when_unconfigured():
     msg = str(exc.value)
     assert "OPENAI_API_KEY" in msg
     assert "Settings" in msg
+
+
+def test_upload_audio_502_redacts_gemini_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    secret = "AIzaSyGeminiLeakTest999888777"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, request=request, json={"error": f"bad {secret}"})
+
+    _patch_async_client(monkeypatch, handler)
+
+    settings = Settings(
+        cadence_db_path=str(tmp_path / "redact_test.db"),
+        cadence_provider="local",
+        openai_api_key="",
+        gemini_api_key=secret,
+        ninerouter_key="",
+    )
+    with TestClient(create_app(settings)) as client:
+        res = client.post(
+            "/api/meetings/upload-audio",
+            files={"file": ("clip.wav", b"RIFF0000WAVEfmt ", "audio/wav")},
+            data={"title": "Leak Check"},
+        )
+        assert res.status_code == 502
+        assert secret not in res.json()["detail"]

@@ -322,3 +322,42 @@ def test_provider_models_discovery_for_openai_anthropic_gemini(
         assert r_gem.json()["ok"] is True
         assert "gemini-2.5-flash" in r_gem.json()["models"]
         assert "text-embedding-004" not in r_gem.json()["models"]
+
+
+def test_models_endpoint_does_not_forward_saved_key_to_different_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    saved_openai_key = "sk-saved-openai-key-5555"
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(dict(request.headers))
+        return httpx.Response(200, json={"data": [{"id": "custom/model"}]})
+
+    _patch_async_client(monkeypatch, handler)
+
+    with _make_client(tmp_path) as client:
+        client.put(
+            "/api/settings/providers",
+            json={
+                "chat": {
+                    "preset": "openai",
+                    "protocol": "openai",
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key": saved_openai_key,
+                    "model": "gpt-4o-mini",
+                }
+            },
+        )
+        res = client.post(
+            "/api/settings/providers/models",
+            json={
+                "protocol": "openai",
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_key": None,
+                "section": "chat",
+            },
+        )
+        assert res.status_code == 200
+        assert seen_headers
+        assert "authorization" not in seen_headers[-1]

@@ -6,19 +6,34 @@ import httpx
 
 from app.providers.base import LLMProvider, LLMResponse
 
+_ANTHROPIC_SUFFIXES = ("/messages", "/models")
+
 
 def build_anthropic_endpoint(base_url: str, path: str) -> str:
     """Normalize an Anthropic-compatible base URL into `/v1/<path>` without double `/v1`."""
     clean = base_url.strip().rstrip("/")
     clean_path = path.lstrip("/")
-    if clean_path == "messages" and clean.endswith("/messages"):
-        clean = clean[: -len("/messages")].rstrip("/")
-    elif clean_path == "models" and clean.endswith("/models"):
-        clean = clean[: -len("/models")].rstrip("/")
+    for suffix in _ANTHROPIC_SUFFIXES:
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
+            break
 
     if clean.endswith("/v1"):
         return f"{clean}/{clean_path}"
     return f"{clean}/v1/{clean_path}"
+
+
+def build_anthropic_headers(
+    api_key: str,
+    anthropic_version: str = "2023-06-01",
+) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "anthropic-version": anthropic_version,
+    }
+    if api_key:
+        headers["x-api-key"] = api_key
+    return headers
 
 
 def _prepare_anthropic_messages(
@@ -77,12 +92,7 @@ class AnthropicCompatLLMProvider(LLMProvider):
         max_tokens: int = 800,
     ) -> LLMResponse:
         system_text, turns = _prepare_anthropic_messages(messages)
-        headers = {
-            "Content-Type": "application/json",
-            "anthropic-version": self.anthropic_version,
-        }
-        if self.api_key:
-            headers["x-api-key"] = self.api_key
+        headers = build_anthropic_headers(self.api_key, self.anthropic_version)
 
         payload: dict = {
             "model": self.model_name,

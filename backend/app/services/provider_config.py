@@ -342,6 +342,11 @@ def merge_provider_config_update(
     )
 
 
+def is_local_url(url: str) -> bool:
+    low = url.lower()
+    return "127.0.0.1" in low or "localhost" in low or "0.0.0.0" in low
+
+
 def resolve_effective_embeddings(config: RuntimeProviderConfig) -> tuple[str, str, str, str]:
     """Return `(protocol, base_url, api_key, model)` for active embeddings."""
     emb = config.embeddings
@@ -352,13 +357,15 @@ def resolve_effective_embeddings(config: RuntimeProviderConfig) -> tuple[str, st
 
     if emb.mode == "same_as_chat":
         if chat.protocol == "openai" and chat.base_url:
-            default_emb = "nomic-embed-text" if chat.preset == "ollama" else "text-embedding-3-small"
-            return (
-                "openai",
-                chat.base_url,
-                chat.api_key or ("ollama" if chat.preset == "ollama" else ""),
-                emb.model or default_emb,
-            )
+            resolved_key = chat.api_key or ("ollama" if chat.preset == "ollama" else "")
+            if resolved_key or is_local_url(chat.base_url):
+                default_emb = "nomic-embed-text" if chat.preset == "ollama" else "text-embedding-3-small"
+                return (
+                    "openai",
+                    chat.base_url,
+                    resolved_key,
+                    emb.model or default_emb,
+                )
         if chat.protocol == "gemini" and chat.api_key:
             return (
                 "gemini",
@@ -366,16 +373,18 @@ def resolve_effective_embeddings(config: RuntimeProviderConfig) -> tuple[str, st
                 chat.api_key,
                 emb.model or "text-embedding-004",
             )
-        # Anthropic / local chat providers do not offer embeddings
+        # Anthropic / local chat providers / keyless remote URLs do not offer embeddings
         return ("local", "", "", "hash-ngram-256")
 
     if emb.mode == "openai" and emb.base_url:
-        return (
-            "openai",
-            emb.base_url,
-            emb.api_key or chat.api_key,
-            emb.model or "text-embedding-3-small",
-        )
+        resolved_key = emb.api_key or chat.api_key
+        if resolved_key or is_local_url(emb.base_url):
+            return (
+                "openai",
+                emb.base_url,
+                resolved_key,
+                emb.model or "text-embedding-3-small",
+            )
 
     if emb.mode == "gemini" and (emb.api_key or chat.api_key):
         return (
@@ -399,7 +408,7 @@ def resolve_effective_transcription(
         return (None, "", "", "")
 
     if tr.mode == "same_as_chat":
-        if chat.protocol == "openai" and chat.base_url and (chat.api_key or "127.0.0.1" in chat.base_url or "localhost" in chat.base_url):
+        if chat.protocol == "openai" and chat.base_url and (chat.api_key or is_local_url(chat.base_url)):
             return (
                 "openai",
                 chat.base_url,
@@ -417,7 +426,7 @@ def resolve_effective_transcription(
 
     if tr.mode == "openai" and tr.base_url:
         key = tr.api_key or (chat.api_key if chat.protocol == "openai" else "")
-        if key or "127.0.0.1" in tr.base_url or "localhost" in tr.base_url:
+        if key or is_local_url(tr.base_url):
             return ("openai", tr.base_url, key, tr.model or "whisper-1")
         return (None, "", "", "")
 

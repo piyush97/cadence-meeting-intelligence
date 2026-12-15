@@ -17,6 +17,7 @@ from app.providers.openai_compat import OpenAICompatEmbeddingProvider, OpenAICom
 from app.services.provider_config import (
     RuntimeProviderConfig,
     derive_config_from_settings,
+    is_local_url,
     resolve_effective_embeddings,
     resolve_effective_transcription,
 )
@@ -113,11 +114,6 @@ class ProviderBundle:
     transcription_provider: str | None
 
 
-def _is_local_url(url: str) -> bool:
-    low = url.lower()
-    return "127.0.0.1" in low or "localhost" in low or "0.0.0.0" in low
-
-
 def build_direct_chat_provider(config: RuntimeProviderConfig) -> LLMProvider:
     """Build the raw configured chat LLM provider without local fallback."""
     chat = config.chat
@@ -131,7 +127,7 @@ def build_direct_chat_provider(config: RuntimeProviderConfig) -> LLMProvider:
         "cliproxyapi",
         "custom_openai",
         "custom_anthropic",
-    } or _is_local_url(chat.base_url)
+    } or is_local_url(chat.base_url)
 
     if chat.protocol == "openai" and chat.base_url and (chat.api_key or allow_keyless):
         return OpenAICompatLLMProvider(
@@ -164,7 +160,7 @@ def build_direct_embedding_provider(config: RuntimeProviderConfig) -> EmbeddingP
     local_emb = LocalHashEmbeddingProvider()
     proto, base_url, api_key, model = resolve_effective_embeddings(config)
 
-    if proto == "openai" and base_url and (api_key or _is_local_url(base_url)):
+    if proto == "openai" and base_url and (api_key or is_local_url(base_url)):
         return OpenAICompatEmbeddingProvider(
             provider_name=config.chat.preset if config.embeddings.mode == "same_as_chat" else "openai",
             base_url=base_url,

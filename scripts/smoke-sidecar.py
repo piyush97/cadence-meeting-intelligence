@@ -60,7 +60,11 @@ def main() -> None:
     finally:
         if proc.poll() is None:
             proc.terminate()
-            proc.wait(timeout=5)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
         if os.path.exists(db_path):
             os.remove(db_path)
 

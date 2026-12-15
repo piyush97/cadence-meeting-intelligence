@@ -7,7 +7,10 @@ import json
 import httpx
 import pytest
 
-from app.providers.anthropic_compat import AnthropicCompatLLMProvider
+from app.providers.anthropic_compat import (
+    AnthropicCompatLLMProvider,
+    build_anthropic_endpoint,
+)
 from app.providers.openai_compat import OpenAICompatLLMProvider
 
 
@@ -147,3 +150,14 @@ async def test_openai_compat_url_openrouter_headers_and_list_content(
     assert resp.text == "Part 1 Part 2"
     assert resp.prompt_tokens == 50
     assert resp.completion_tokens == 8
+
+
+def test_anthropic_endpoint_strips_messages_when_building_models():
+    assert (
+        build_anthropic_endpoint("https://api.anthropic.com/v1/messages", "models")
+        == "https://api.anthropic.com/v1/models"
+    )
+    assert (
+        build_anthropic_endpoint("https://api.anthropic.com/v1/models", "messages")
+        == "https://api.anthropic.com/v1/messages"
+    )

@@ -217,6 +217,11 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
     setProtocol(p.protocol);
     setChatBaseUrl(p.default_base_url);
     setChatModel(p.default_model);
+    setChatApiKey('');
+    const sameSavedPreset =
+      loaded?.chat.preset === p.id ||
+      (Boolean(loaded?.chat.preset?.startsWith('custom')) && p.id.startsWith('custom'));
+    setClearChatKey(Boolean(loaded?.chat.has_api_key && !sameSavedPreset));
     setFetchedModels([]);
     setTestResult(null);
     setStatusMessage(null);
@@ -243,6 +248,8 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
     if (p.id === 'openai' || p.id === 'gemini') {
       setTrMode('same_as_chat');
       setTrModel(p.id === 'gemini' ? 'gemini-2.5-flash' : 'whisper-1');
+    } else if (!p.supports_transcription && trMode === 'same_as_chat') {
+      setTrMode('none');
     }
   };
 
@@ -348,12 +355,13 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
     }
   };
 
-  const showProtocolToggle =
-    preset === 'openrouter' ||
-    preset === 'cliproxyapi' ||
-    preset.startsWith('custom') ||
-    protocol === 'openai' ||
-    protocol === 'anthropic';
+  const showProtocolToggle = Boolean(activePresetInfo?.supports_protocol_switch);
+  const showSavedChatBadge = Boolean(
+    loaded?.chat.has_api_key &&
+      loaded.chat.preset === preset &&
+      loaded.chat.protocol === protocol &&
+      !clearChatKey,
+  );
 
   return (
     <form onSubmit={handleSubmit} aria-labelledby={formHeadingId} className="space-y-5">
@@ -515,10 +523,10 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                 >
                   API Key
                 </label>
-                {loaded?.chat.has_api_key && !clearChatKey && (
+                {showSavedChatBadge && (
                   <div className="flex items-center gap-2 text-[11px] font-mono-tabular">
                     <span style={{ color: 'var(--accent-blue)' }}>
-                      Saved ({loaded.chat.api_key_preview})
+                      Saved ({loaded?.chat.api_key_preview})
                     </span>
                     <button
                       type="button"
@@ -534,9 +542,11 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     </button>
                   </div>
                 )}
-                {clearChatKey && (
-                  <span className="text-[11px]" style={{ color: 'var(--accent-danger)' }}>
-                    Key will be cleared on Save
+                {clearChatKey && loaded?.chat.has_api_key && (
+                  <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                    {loaded.chat.preset === preset
+                      ? 'Key will be cleared on Save'
+                      : `Enter ${activePresetInfo?.label || preset} key (previous key will be cleared)`}
                   </span>
                 )}
               </div>
@@ -555,7 +565,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                   autoCapitalize="none"
                   spellCheck={false}
                   placeholder={
-                    loaded?.chat.has_api_key && !clearChatKey
+                    showSavedChatBadge
                       ? 'Leave blank to keep saved key, or paste a new key'
                       : 'Paste API key (optional for local proxies)'
                   }
@@ -630,6 +640,30 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                   Fetch models
                 </button>
               </div>
+              {fetchedModels.length > 0 && (
+                <select
+                  aria-label="Choose fetched model"
+                  value={fetchedModels.includes(chatModel) ? chatModel : ''}
+                  onChange={(e) => {
+                    if (e.target.value) setChatModel(e.target.value);
+                  }}
+                  className="mt-2 w-full px-3.5 py-2 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    backgroundColor: 'var(--bg-canvas)',
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  <option value="">
+                    Pick from {fetchedModels.length} fetched models…
+                  </option>
+                  {fetchedModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </>
         ) : (
@@ -725,7 +759,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
-                    className="w-full px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                    className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                     style={{
                       borderColor: 'var(--border-hairline)',
                       backgroundColor: 'var(--bg-canvas)',
@@ -751,7 +785,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     autoCapitalize="none"
                     spellCheck={false}
                     placeholder="whisper-1"
-                    className="w-full px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                    className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                     style={{
                       borderColor: 'var(--border-hairline)',
                       backgroundColor: 'var(--bg-canvas)',
@@ -775,8 +809,27 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                       Transcription API Key
                     </label>
                     {loaded?.transcription.has_api_key && !clearTrKey && (
-                      <span className="text-[11px] font-mono-tabular" style={{ color: 'var(--accent-blue)' }}>
-                        Saved ({loaded.transcription.api_key_preview})
+                      <div className="flex items-center gap-2 text-[11px] font-mono-tabular">
+                        <span style={{ color: 'var(--accent-blue)' }}>
+                          Saved ({loaded.transcription.api_key_preview})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClearTrKey(true);
+                            setTrApiKey('');
+                          }}
+                          className="inline-flex items-center gap-0.5 hover:underline"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                    {clearTrKey && (
+                      <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        Key will be cleared on Save
                       </span>
                     )}
                   </div>
@@ -794,11 +847,11 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                       autoCapitalize="none"
                       spellCheck={false}
                       placeholder={
-                        loaded?.transcription.has_api_key
+                        loaded?.transcription.has_api_key && !clearTrKey
                           ? 'Leave blank to keep saved key'
                           : 'Optional if re-using Chat key'
                       }
-                      className="flex-1 px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                      className="flex-1 px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                       style={{
                         borderColor: 'var(--border-hairline)',
                         backgroundColor: 'var(--bg-canvas)',
@@ -810,7 +863,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                       aria-pressed={showTrKey}
                       aria-label={showTrKey ? 'Hide transcription key' : 'Show transcription key'}
                       onClick={() => setShowTrKey((prev) => !prev)}
-                      className="w-8 h-8 rounded-[10px] border flex items-center justify-center press-scale"
+                      className="w-8 h-8 rounded-[11px] border flex items-center justify-center press-scale"
                       style={{
                         borderColor: 'var(--border-hairline)',
                         backgroundColor: 'var(--bg-canvas)',
@@ -839,7 +892,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                   value={trModel}
                   onChange={(e) => setTrModel(e.target.value)}
                   placeholder="whisper-1 or gemini-2.5-flash"
-                  className="w-full px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                  className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                   style={{
                     borderColor: 'var(--border-hairline)',
                     backgroundColor: 'var(--bg-canvas)',
@@ -921,7 +974,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
-                    className="w-full px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                    className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                     style={{
                       borderColor: 'var(--border-hairline)',
                       backgroundColor: 'var(--bg-canvas)',
@@ -945,7 +998,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
-                    className="w-full px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                    className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                     style={{
                       borderColor: 'var(--border-hairline)',
                       backgroundColor: 'var(--bg-canvas)',
@@ -954,13 +1007,39 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label
-                    htmlFor="byok-emb-key"
-                    className="block text-[11px] font-semibold mb-1"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    Embeddings API Key
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="byok-emb-key"
+                      className="block text-[11px] font-semibold"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      Embeddings API Key
+                    </label>
+                    {loaded?.embeddings.has_api_key && !clearEmbKey && (
+                      <div className="flex items-center gap-2 text-[11px] font-mono-tabular">
+                        <span style={{ color: 'var(--accent-blue)' }}>
+                          Saved ({loaded.embeddings.api_key_preview})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClearEmbKey(true);
+                            setEmbApiKey('');
+                          }}
+                          className="inline-flex items-center gap-0.5 hover:underline"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                    {clearEmbKey && (
+                      <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        Key will be cleared on Save
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <input
                       id="byok-emb-key"
@@ -975,11 +1054,11 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                       autoCapitalize="none"
                       spellCheck={false}
                       placeholder={
-                        loaded?.embeddings.has_api_key
-                          ? `Saved (${loaded.embeddings.api_key_preview})`
+                        loaded?.embeddings.has_api_key && !clearEmbKey
+                          ? 'Leave blank to keep saved key'
                           : 'Leave blank to reuse Chat key'
                       }
-                      className="flex-1 px-3 py-1.5 rounded-[10px] border text-[12px] font-mono-tabular outline-none"
+                      className="flex-1 px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
                       style={{
                         borderColor: 'var(--border-hairline)',
                         backgroundColor: 'var(--bg-canvas)',
@@ -991,7 +1070,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                       aria-pressed={showEmbKey}
                       aria-label={showEmbKey ? 'Hide embeddings key' : 'Show embeddings key'}
                       onClick={() => setShowEmbKey((prev) => !prev)}
-                      className="w-8 h-8 rounded-[10px] border flex items-center justify-center press-scale"
+                      className="w-8 h-8 rounded-[11px] border flex items-center justify-center press-scale"
                       style={{
                         borderColor: 'var(--border-hairline)',
                         backgroundColor: 'var(--bg-canvas)',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileAudio, FileText, FolderOpen, Mic, Upload, X } from 'lucide-react';
 import { ingestTranscriptForm, uploadAudioMeeting } from '../lib/api';
 import { isTauriDesktop, pickNativeTranscriptFile } from '../lib/platform';
@@ -28,10 +28,10 @@ export function UploadModal({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [isRecordingActive, setIsRecordingActive] = useState(false);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setIsRecordingActive(false);
     onClose();
-  };
+  }, [onClose]);
 
   useModalDialog(dialogRef, open, handleClose);
 
@@ -244,7 +244,7 @@ export function UploadModal({
             <AudioRecorder
               active={open && tab === 'record'}
               transcriptionProvider={transcriptionProvider}
-              onFileReady={(file) => setRecordedFile(file)}
+              onFileReady={setRecordedFile}
               onRecordingStateChange={setIsRecordingActive}
               onOpenProviderSettings={() => {
                 dialogRef.current?.close();

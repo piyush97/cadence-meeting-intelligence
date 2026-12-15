@@ -64,6 +64,28 @@ export function SettingsModal({
     }
   }, [open, initialTab]);
 
+  useEffect(() => {
+    if (!open || tab !== 'engine' || !isTauriDesktop() || sidecar?.state !== 'starting') {
+      return;
+    }
+    const id = window.setInterval(() => {
+      void getSidecarStatus()
+        .then((next) => {
+          if (next) {
+            setSidecar(next);
+            if (next.state === 'running' || next.state === 'external') {
+              if (!hasCustomApiBaseUrl() && next.base_url) {
+                setDetectedSidecarBaseUrl(next.base_url);
+              }
+              onBackendSaved();
+            }
+          }
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [open, tab, sidecar?.state, onBackendSaved]);
+
   const sysLabel = getSystemPrefersDark() ? 'Dark' : 'Light';
 
   const handleSelectScheme = (pref: ColorSchemePref) => {
@@ -272,7 +294,7 @@ export function SettingsModal({
                   </div>
                   {sidecar.last_error && (
                     <div
-                      className="p-2.5 rounded-[10px]"
+                      className="p-2.5 rounded-[11px]"
                       style={{
                         backgroundColor: 'var(--accent-danger-soft)',
                         color: 'var(--accent-danger)',
@@ -287,7 +309,7 @@ export function SettingsModal({
                         Backend startup logs ({sidecar.recent_logs.length} lines)
                       </summary>
                       <pre
-                        className="mt-2 p-2.5 rounded-[10px] overflow-x-auto max-h-40 text-[11px] font-mono-tabular m-0"
+                        className="mt-2 p-2.5 rounded-[11px] overflow-x-auto max-h-40 text-[11px] font-mono-tabular m-0"
                         style={{
                           backgroundColor: 'var(--bg-canvas)',
                           color: 'var(--ink-secondary)',

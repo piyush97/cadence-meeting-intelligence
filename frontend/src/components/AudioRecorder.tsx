@@ -98,16 +98,31 @@ export function AudioRecorder({
         }
       }
       stopMeterAndTracks();
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setRecordedFile(null);
+      setElapsedSec(0);
+      elapsedRef.current = 0;
+      setPhase('idle');
+      setError(null);
+      onFileReady(null);
       onRecordingStateChange?.(false);
     }
-  }, [active, refreshDevices, stopMeterAndTracks, onRecordingStateChange]);
+  }, [active, refreshDevices, stopMeterAndTracks, onFileReady, onRecordingStateChange]);
 
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  useEffect(() => {
+    return () => {
       stopMeterAndTracks();
     };
-  }, [previewUrl, stopMeterAndTracks]);
+  }, [stopMeterAndTracks]);
 
   const startAnalyser = (stream: MediaStream) => {
     const AudioCtx =
@@ -117,6 +132,9 @@ export function AudioRecorder({
 
     const ctx = new AudioCtx();
     audioCtxRef.current = ctx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
     const source = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 64;
@@ -186,7 +204,7 @@ export function AudioRecorder({
 
       recorder.onstop = () => {
         const capturedChunks = [...chunksRef.current];
-        const capturedMime = recorder.mimeType || mimeRef.current || 'audio/webm';
+        const capturedMime = recorder.mimeType || mimeRef.current || '';
         const capturedDuration = elapsedRef.current;
         stopMeterAndTracks();
         onRecordingStateChange?.(false);
@@ -281,7 +299,7 @@ export function AudioRecorder({
     <div className="space-y-3.5">
       {!transcriptionProvider && (
         <div
-          className="p-3.5 rounded-[14px] text-[13px] flex flex-wrap items-center justify-between gap-2.5"
+          className="p-3.5 rounded-[18px] text-[13px] flex flex-wrap items-center justify-between gap-2.5"
           style={{
             backgroundColor: 'var(--bg-parchment)',
             color: 'var(--ink-secondary)',
@@ -403,7 +421,7 @@ export function AudioRecorder({
                 type="button"
                 onClick={() => void handleStart()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold text-white press-scale"
-                style={{ backgroundColor: 'var(--accent-danger)' }}
+                style={{ backgroundColor: 'var(--accent-blue)' }}
               >
                 <Mic className="w-3.5 h-3.5" />
                 Start recording

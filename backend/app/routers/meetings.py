@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from app.db import get_connection
 from app.deps import ProviderConfigDep, ProvidersDep, SettingsDep
 from app.ingestion.transcriber import TranscriptionConfigError, transcribe_audio_bytes
+from app.providers.factory import redact_secret_text
 from app.schemas import (
     ActionItemOut,
     ActionItemPatchRequest,
@@ -146,7 +147,16 @@ async def api_upload_audio(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Audio transcription failed: {exc}") from exc
+        safe_msg = redact_secret_text(
+            str(exc),
+            (
+                settings.gemini_api_key,
+                settings.openai_api_key,
+                provider_config.chat.api_key,
+                provider_config.transcription.api_key,
+            ),
+        )
+        raise HTTPException(status_code=502, detail=f"Audio transcription failed: {safe_msg}") from exc
 
     resolved_title = (title or "").strip() or Path(filename).stem.replace("_", " ").title()
     with get_connection(settings.db_path) as conn:
