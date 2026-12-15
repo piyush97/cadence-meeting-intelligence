@@ -1,0 +1,28 @@
+# Checkout SEV-1 Incident Postmortem (Stripe Webhook Timeout)
+Date: 2026-10-21
+
+[00:00] Lucas Morales: Thanks for joining the postmortem for Incident #418, the SEV-1 checkout outage on October 19 between 14:12 and 14:49 UTC. Total customer-facing impact was 37 minutes where 28% of card checkouts stalled in `pending_confirmation`.
+[00:34] Priya Nair: Support logged 142 tickets during that window, and 19 customers were charged twice when they refreshed the payment confirmation screen. Have all duplicate charges been refunded?
+[01:05] Devon Park: Yes, finance and I ran the Stripe reconciliation script at 16:30 UTC on October 19 and issued automated refunds to all 19 affected accounts.
+[01:36] Maya Chen: Let's walk through the exact timeline and root cause so we don't repeat any part of this.
+[02:02] Devon Park: At 14:10 UTC, a promotional email campaign spiked checkout traffic 3.4x above baseline. At 14:12 UTC, Stripe webhook deliveries began timing out at our 5-second API gateway threshold.
+[02:38] Lucas Morales: Why did the webhook endpoint take over 5 seconds? Even under 3.4x load, CPU on the API pods never crossed 55%.
+[03:10] Devon Park: Two compounding bugs caused the outage. First, the webhook handler ran synchronous PDF receipt generation and email SMTP calls inside the database transaction, holding PgBouncer connections open for up to 9 seconds. Remember in the Q4 Architecture Review we noticed `default_pool_size` was 40 with no per-pod cap—our new Terraform limits weren't applied yet.
+[03:54] Maya Chen: So slow SMTP calls exhausted the Postgres connection pool, which starved both incoming webhooks and checkout status polling?
+[04:18] Devon Park: Exactly. And the second bug: Stripe retried timed-out webhooks every 30 seconds, and our `/webhooks/stripe` handler lacked an idempotency key check on `stripe_event_id`. Retried events re-ran inventory reservation and triggered duplicate payment intents when clients polled stale state.
+[04:56] Elena Rostova: Did mobile v3.1 users hit the duplicate charge bug too, or was it web-only?
+[05:20] Elena Rostova: I checked Crashlytics and mobile telemetry—11 of the 19 duplicate charges came from iOS users tapping "Pay Now" twice because the button wasn't disabled during network retries.
+[05:52] Maya Chen: That is a critical finding across backend and mobile. Let's separate immediate fixes from structural safeguards.
+[06:18] Devon Park: First, we already deployed an emergency patch at 14:44 UTC removing synchronous PDF/SMTP work from the webhook transaction and capping SQLAlchemy pool size to 8 per pod.
+[06:50] Lucas Morales: We need durable idempotency and fast webhook acks. I propose `/webhooks/stripe` validates the Stripe signature, inserts `stripe_event_id` into an `idempotency_events` table with a unique constraint, enqueues processing to SQS FIFO, and returns `200 OK` in under 150 milliseconds.
+[07:32] Maya Chen: Let's lock that. We agreed to enforce `stripe_event_id` unique-constraint idempotency on all payment webhooks and move receipt generation asynchronously onto the new SQS FIFO worker queue.
+[08:04] Priya Nair: On the client side, we cannot let users double-submit payments during slow networks.
+[08:28] Elena Rostova: Agreed. We decided that both web checkout and Mobile v3.2 will generate a client-side `checkout_idempotency_key` UUID per cart session and disable the submit button until a terminal response arrives.
+[09:02] Lucas Morales: What about alerting? Why did it take 11 minutes from 14:12 UTC before PagerDuty paged the on-call engineer?
+[09:30] Lucas Morales: Our existing alert only triggered on HTTP 5xx rate above 5%, whereas Stripe webhook timeouts manifested as 499 client disconnects and rising PgBouncer wait time.
+[10:02] Maya Chen: Let's fix our observability gap right away. Lucas, can you own the new SLO alerts?
+[10:25] Lucas Morales: Yes, I will add PagerDuty alerts for PgBouncer `cl_waiting` > 10 for 60 seconds and webhook p95 latency > 800 milliseconds by October 24.
+[10:56] Devon Park: I will ship the `idempotency_events` migration, async SQS webhook consumer, and chaos load test simulating 5x checkout traffic by October 26.
+[11:30] Elena Rostova: And I will include the client-side `checkout_idempotency_key` and double-tap lock in the Mobile v3.2 release candidate before code freeze on October 27.
+[12:00] Priya Nair: I will publish the customer-facing incident summary on our status page and notify enterprise accounts by end of day tomorrow.
+[12:30] Maya Chen: Great accountability everyone. Once Devon's chaos load test passes at 5x baseline without pool exhaustion, we'll close the postmortem action tracker.

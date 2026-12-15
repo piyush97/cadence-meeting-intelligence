@@ -1,0 +1,24 @@
+# Enterprise Security & SOC 2 Type II Readiness Sync
+Date: 2026-11-04
+
+[00:00] Lucas Morales: Let's cover our four items for the Enterprise Security & SOC 2 Type II audit sync: SSO/SAML rollout for Acme Corp, audit log retention, automated secret rotation, and the two remaining auditor observations.
+[00:34] Priya Nair: Acme Corp's procurement deadline is November 18. Their CISO requires SAML 2.0 SSO with Okta and mobile deep-link authentication before signing the $420k annual contract.
+[01:08] Lucas Morales: I finished penetration testing on the `mobile_sso_v1` deep-link flow that Elena dark-launched in Mobile v3.2. Initially, the custom URL scheme accepted wildcard subdomains on `redirect_uri`, which could allow token exfiltration.
+[01:44] Elena Rostova: Good catch! Did we patch it to exact allowlist matching?
+[02:06] Lucas Morales: Yes—Devon and I restricted `redirect_uri` to exact SHA-256 verified iOS Universal Links and Android App Links, plus PKCE S256 enforcement. With that patch live on staging, Security signs off on enabling `mobile_sso_v1` for Acme Corp's tenant only.
+[02:44] Maya Chen: Let's record that clearly: we approved enabling the `mobile_sso_v1` feature flag exclusively for Acme Corp after verifying exact Universal Link / App Link allowlisting and PKCE S256.
+[03:18] Lucas Morales: Next item is audit log retention. Our SOC 2 Type II auditor flagged that Postgres `admin_audit_logs` currently purges rows after 90 days, while our enterprise security policy promises 12 months.
+[03:54] Devon Park: Keeping 365 days of hot audit rows in primary Postgres will bloat table vacuuming and backups. What if we keep 90 days hot in Postgres and stream immutable daily Parquet partitions to S3 Object Lock with Glacier transition?
+[04:32] Lucas Morales: S3 Object Lock in Compliance Mode satisfies both SOC 2 immutability and Acme Corp's 365-day retention requirement at less than $18 per month.
+[05:02] Maya Chen: Consensus reached. We decided to keep 90 days of hot audit logs in Postgres and archive immutable daily logs to S3 Object Lock for 365-day retention.
+[05:34] Devon Park: I will deploy the nightly S3 Object Lock export job and add checksum verification alerts by November 8.
+[06:05] Lucas Morales: Third item: automated secret rotation. Today our RDS credentials, Redis ACL tokens, and Stripe webhook signing secrets are rotated manually every six months.
+[06:40] Maya Chen: Manual rotation is fragile—remember we want zero downtime during rotation, especially after October's checkout connection-pool incident.
+[07:10] Devon Park: AWS Secrets Manager supports dual-secret rotation Lambdas for RDS PostgreSQL and Redis ACLs, and our FastAPI workers can reload secrets on `SIGHUP` or 5-minute TTL cache expiry without dropping active pools.
+[07:48] Lucas Morales: Let's lock a 60-day rotation cadence. We agreed to automate 60-day secret rotation in AWS Secrets Manager for RDS and Redis credentials, while keeping Stripe webhook secrets on dual-key rolling rotation.
+[08:26] Lucas Morales: I will write the Secrets Manager rotation Terraform modules and test zero-downtime credential rollover in staging by November 12.
+[08:56] Priya Nair: What is the final remaining auditor observation?
+[09:20] Lucas Morales: Quarterly access reviews for production Kubernetes and AWS IAM roles were tracked in a spreadsheet instead of pull-request-backed approvals. We are moving IAM access reviews into GitHub CODEOWNERS-enforced Terraform PRs.
+[09:56] Maya Chen: I will review and sign off on the Q4 IAM access audit PR and enable branch protection rules by November 11.
+[10:26] Priya Nair: And I will send Acme Corp's CISO our updated SOC 2 bridge letter and confirm November 14 as their SSO pilot date.
+[10:55] Lucas Morales: Everything is on track for the November 18 contract milestone. Thanks everyone!
