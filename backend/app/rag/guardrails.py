@@ -34,6 +34,7 @@ _PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _CITATION_RE = re.compile(r"\[(C\d+)\]")
+_MULTI_CITATION_RE = re.compile(r"\[(C\d+(?:\s*,\s*C\d+)+)\]")
 
 
 @dataclass(slots=True)
@@ -109,7 +110,12 @@ def verify_output(
             seen_valid_keys.append(key)
         return f"[{key}]"
 
-    cleaned = _CITATION_RE.sub(_replace_marker, answer_text)
+    # Normalize grouped citations like "[C1, C3]" into "[C1] [C3]" so each source is individually verified
+    normalized_text = _MULTI_CITATION_RE.sub(
+        lambda m: " ".join(f"[{k.strip()}]" for k in m.group(1).split(",")),
+        answer_text,
+    )
+    cleaned = _CITATION_RE.sub(_replace_marker, normalized_text)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
     citations: list[CitationOut] = []
