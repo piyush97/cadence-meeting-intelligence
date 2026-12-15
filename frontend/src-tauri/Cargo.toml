@@ -1,0 +1,21 @@
+[package]
+name = "cadence-desktop"
+version = "0.1.0"
+description = "Lightweight cross-platform Rust/Tauri desktop shell for Cadence Meeting Intelligence"
+authors = ["Piyush Mehta"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "cadence_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
