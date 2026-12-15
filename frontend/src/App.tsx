@@ -82,32 +82,40 @@ export function App() {
     return Array.from(set).sort();
   }, [meetings]);
 
-  const loadWorkspace = useCallback(async () => {
-    try {
-      setErrorBanner(null);
-      const [h, list, traces] = await Promise.all([
-        fetchHealth(),
-        fetchMeetings(),
-        fetchTraces().catch(() => [] as QueryTrace[]),
-      ]);
-      setHealth(h);
-      setMeetings(list);
-      setRecentTraces(traces);
-      if (traces.length > 0 && !activeTrace) {
-        setActiveTrace(traces[0]);
+  const loadWorkspace = useCallback(async (retryForSidecar = false) => {
+    const maxAttempts = retryForSidecar ? 16 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        setErrorBanner(null);
+        const [h, list, traces] = await Promise.all([
+          fetchHealth(),
+          fetchMeetings(),
+          fetchTraces().catch(() => [] as QueryTrace[]),
+        ]);
+        setHealth(h);
+        setMeetings(list);
+        setRecentTraces(traces);
+        if (traces.length > 0) {
+          setActiveTrace((prev) => prev ?? traces[0]);
+        }
+        return;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        setErrorBanner(
+          err instanceof Error
+            ? `Unable to reach Cadence backend (${err.message}).`
+            : 'Unable to reach Cadence backend.',
+        );
       }
-    } catch (err) {
-      setErrorBanner(
-        err instanceof Error
-          ? `Unable to reach Cadence backend (${err.message}).`
-          : 'Unable to reach Cadence backend.',
-      );
     }
-  }, [activeTrace]);
+  }, []);
 
   useEffect(() => {
     getRuntimeInfo().then(setRuntime).catch(() => undefined);
-    void loadWorkspace();
+    void loadWorkspace(true);
   }, [loadWorkspace]);
 
   useEffect(() => {

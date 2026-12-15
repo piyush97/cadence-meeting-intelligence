@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables."""
 
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -66,6 +67,11 @@ class Settings(BaseSettings):
 
     @property
     def sample_data_dir(self) -> Path:
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = Path(meipass) / "sample_data"
+            if bundled.exists():
+                return bundled
         return Path(__file__).resolve().parent.parent / "sample_data"
 
 
