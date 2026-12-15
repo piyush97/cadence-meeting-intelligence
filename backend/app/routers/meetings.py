@@ -147,14 +147,17 @@ async def api_upload_audio(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        safe_msg = redact_secret_text(
-            str(exc),
-            (
-                settings.gemini_api_key,
-                settings.openai_api_key,
-                provider_config.chat.api_key,
-                provider_config.transcription.api_key,
-            ),
+        safe_msg = (
+            redact_secret_text(
+                str(exc),
+                (
+                    settings.gemini_api_key,
+                    settings.openai_api_key,
+                    provider_config.chat.api_key,
+                    provider_config.transcription.api_key,
+                ),
+            ).strip()
+            or type(exc).__name__
         )
         raise HTTPException(status_code=502, detail=f"Audio transcription failed: {safe_msg}") from exc
 

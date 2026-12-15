@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import sqlite3
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
@@ -58,6 +60,7 @@ PROVIDER_PRESETS: list[ProviderPresetOut] = [
         default_base_url="https://openrouter.ai/api/v1",
         default_model="anthropic/claude-3.5-sonnet",
         supports_protocol_switch=True,
+        supports_transcription=True,
         notes="Unified gateway for OpenAI, Claude, Gemini, Llama, and DeepSeek models.",
     ),
     ProviderPresetOut(
@@ -343,8 +346,27 @@ def merge_provider_config_update(
 
 
 def is_local_url(url: str) -> bool:
-    low = url.lower()
-    return "127.0.0.1" in low or "localhost" in low or "0.0.0.0" in low
+    """Return True for loopback, private LAN IPs (192.168/10/172.16-31), and .local hosts."""
+    raw = url.strip()
+    if not raw:
+        return False
+    host = (urlparse(raw).hostname or "").strip().lower()
+    if not host:
+        low = raw.lower()
+        return "127.0.0.1" in low or "localhost" in low or "0.0.0.0" in low
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified
+    except ValueError:
+        return False
+
+
+def _same_host(url_a: str, url_b: str) -> bool:
+    na = urlparse(url_a.strip()).netloc.lower()
+    nb = urlparse(url_b.strip()).netloc.lower()
+    return bool(na and nb and na == nb)
 
 
 def resolve_effective_embeddings(config: RuntimeProviderConfig) -> tuple[str, str, str, str]:
@@ -409,13 +431,25 @@ def resolve_effective_transcription(
 
     if tr.mode == "same_as_chat":
         if chat.protocol == "openai" and chat.base_url and (chat.api_key or is_local_url(chat.base_url)):
+            if chat.preset in {"cliproxyapi", "openrouter"} and "whisper" not in tr.model.lower():
+                default_model = (
+                    chat.model
+                    if chat.model and "claude" not in chat.model.lower()
+                    else ("google/gemini-2.5-flash" if chat.preset == "openrouter" else "gemini-2.5-flash")
+                )
+                return (
+                    "openai_chat_audio",
+                    chat.base_url,
+                    chat.api_key,
+                    tr.model or default_model,
+                )
             return (
                 "openai",
                 chat.base_url,
                 chat.api_key,
                 tr.model or "whisper-1",
             )
-        if chat.protocol == "gemini" and chat.api_key:
+        if chat.protocol == "gemini" and (chat.api_key or is_local_url(chat.base_url)):
             return (
                 "gemini",
                 chat.base_url or "https://generativelanguage.googleapis.com",
@@ -424,18 +458,31 @@ def resolve_effective_transcription(
             )
         return (None, "", "", "")
 
+    if tr.mode == "openai_chat_audio" and tr.base_url:
+        key = tr.api_key or (
+            chat.api_key if (chat.protocol == "openai" or _same_host(tr.base_url, chat.base_url)) else ""
+        )
+        if key or is_local_url(tr.base_url):
+            return ("openai_chat_audio", tr.base_url, key, tr.model or "gemini-2.5-flash")
+        return (None, "", "", "")
+
     if tr.mode == "openai" and tr.base_url:
-        key = tr.api_key or (chat.api_key if chat.protocol == "openai" else "")
+        key = tr.api_key or (
+            chat.api_key if (chat.protocol == "openai" or _same_host(tr.base_url, chat.base_url)) else ""
+        )
         if key or is_local_url(tr.base_url):
             return ("openai", tr.base_url, key, tr.model or "whisper-1")
         return (None, "", "", "")
 
     if tr.mode == "gemini":
-        key = tr.api_key or (chat.api_key if chat.protocol == "gemini" else "")
-        if key:
+        eff_url = tr.base_url or "https://generativelanguage.googleapis.com"
+        key = tr.api_key or (
+            chat.api_key if (chat.protocol == "gemini" or _same_host(eff_url, chat.base_url)) else ""
+        )
+        if key or is_local_url(eff_url):
             return (
                 "gemini",
-                tr.base_url or "https://generativelanguage.googleapis.com",
+                eff_url,
                 key,
                 tr.model or "gemini-2.5-flash",
             )

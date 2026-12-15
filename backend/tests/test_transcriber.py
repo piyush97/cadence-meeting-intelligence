@@ -17,6 +17,7 @@ from app.services.provider_config import (
     EmbeddingProviderConfig,
     RuntimeProviderConfig,
     TranscriptionProviderConfig,
+    resolve_effective_transcription,
 )
 
 
@@ -150,3 +151,214 @@ def test_upload_audio_502_redacts_gemini_api_key(
         )
         assert res.status_code == 502
         assert secret not in res.json()["detail"]
+
+
+@pytest.mark.anyio
+async def test_openai_transcribe_falls_back_to_chat_input_audio_on_404(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.path.endswith("/audio/transcriptions"):
+            return httpx.Response(404, request=request)
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "[00:00] Speaker 1: Fallback multimodal transcript."
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, request=request)
+
+    _patch_async_client(monkeypatch, handler)
+
+    cfg = RuntimeProviderConfig(
+        chat=ChatProviderConfig(
+            preset="cliproxyapi",
+            protocol="openai",
+            base_url="http://192.168.0.45:8317/v1",
+            api_key="proxy-key",
+            model="gemini-2.5-flash",
+        ),
+        embeddings=EmbeddingProviderConfig(mode="local"),
+        transcription=TranscriptionProviderConfig(
+            mode="openai",
+            base_url="http://192.168.0.45:8317/v1",
+            api_key="proxy-key",
+            model="whisper-1",
+        ),
+    )
+    out = await transcribe_audio_bytes(
+        b"RIFF0000WAVEfmt ",
+        "recording.wav",
+        Settings(cadence_provider="local"),
+        provider_config=cfg,
+    )
+    assert "Fallback multimodal transcript." in out
+    assert seen_urls == [
+        "http://192.168.0.45:8317/v1/audio/transcriptions",
+        "http://192.168.0.45:8317/v1/chat/completions",
+    ]
+
+
+@pytest.mark.anyio
+async def test_openai_transcribe_retries_json_when_verbose_json_rejected_400(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                400,
+                request=request,
+                json={"error": {"message": "response_format verbose_json not supported"}},
+            )
+        return httpx.Response(200, request=request, json={"text": "Recovered transcript"})
+
+    _patch_async_client(monkeypatch, handler)
+
+    cfg = RuntimeProviderConfig(
+        chat=ChatProviderConfig(preset="local"),
+        embeddings=EmbeddingProviderConfig(mode="local"),
+        transcription=TranscriptionProviderConfig(
+            mode="openai",
+            base_url="https://api.openai.com/v1",
+            api_key="sk-test-1234",
+            model="gpt-4o-mini-transcribe",
+        ),
+    )
+    out = await transcribe_audio_bytes(
+        b"RIFF0000WAVEfmt ",
+        "recording.wav",
+        Settings(cadence_provider="local"),
+        provider_config=cfg,
+    )
+    assert out == "[00:00] Speaker 1: Recovered transcript"
+    assert calls == 2
+
+
+@pytest.mark.anyio
+async def test_openai_chat_audio_mode_sends_input_audio_directly(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append({"url": str(request.url), "body": request.content.decode()})
+        return httpx.Response(
+            200,
+            request=request,
+            json={"choices": [{"message": {"content": "[00:00] Speaker 1: Direct LAN audio."}}]},
+        )
+
+    _patch_async_client(monkeypatch, handler)
+
+    cfg = RuntimeProviderConfig(
+        chat=ChatProviderConfig(preset="local"),
+        embeddings=EmbeddingProviderConfig(mode="local"),
+        transcription=TranscriptionProviderConfig(
+            mode="openai_chat_audio",
+            base_url="http://192.168.0.45:8317/v1",
+            api_key="",
+            model="gemini-2.5-flash",
+        ),
+    )
+    out = await transcribe_audio_bytes(
+        b"RIFF0000WAVEfmt ",
+        "recording.wav",
+        Settings(cadence_provider="local"),
+        provider_config=cfg,
+    )
+    assert "Direct LAN audio." in out
+    assert len(captured) == 1
+    assert captured[0]["url"] == "http://192.168.0.45:8317/v1/chat/completions"
+    assert '"input_audio"' in captured[0]["body"]
+
+
+@pytest.mark.anyio
+async def test_gemini_transcribe_normalizes_v1_url_and_skips_thought_parts(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+    seen_url = ""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen_url
+        seen_url = str(request.url)
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"thought": True, "text": "internal chain of thought"},
+                                {"text": "[00:00] Speaker 1: Actual spoken words"},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    _patch_async_client(monkeypatch, handler)
+
+    cfg = RuntimeProviderConfig(
+        chat=ChatProviderConfig(preset="local"),
+        embeddings=EmbeddingProviderConfig(mode="local"),
+        transcription=TranscriptionProviderConfig(
+            mode="gemini",
+            base_url="http://192.168.0.45:8317/v1",
+            api_key="proxy-key",
+            model="gemini-2.5-flash",
+        ),
+    )
+    out = await transcribe_audio_bytes(
+        b"RIFF0000WAVEfmt ",
+        "recording.wav",
+        Settings(cadence_provider="local"),
+        provider_config=cfg,
+    )
+    assert seen_url.startswith("http://192.168.0.45:8317/v1beta/models/gemini-2.5-flash:generateContent")
+    assert "internal chain" not in out
+    assert out == "[00:00] Speaker 1: Actual spoken words"
+
+
+def test_transcription_reuses_chat_key_on_same_host_even_when_chat_is_anthropic():
+    cfg = RuntimeProviderConfig(
+        chat=ChatProviderConfig(
+            preset="cliproxyapi",
+            protocol="anthropic",
+            base_url="http://192.168.0.45:8317",
+            api_key="shared-proxy-key",
+            model="claude-sonnet-4-6",
+        ),
+        embeddings=EmbeddingProviderConfig(mode="local"),
+        transcription=TranscriptionProviderConfig(
+            mode="openai_chat_audio",
+            base_url="http://192.168.0.45:8317/v1",
+            api_key="",
+            model="gemini-2.5-flash",
+        ),
+    )
+    proto, url, key, model = resolve_effective_transcription(cfg)
+    assert proto == "openai_chat_audio"
+    assert url == "http://192.168.0.45:8317/v1"
+    assert key == "shared-proxy-key"
+    assert model == "gemini-2.5-flash"

@@ -179,7 +179,7 @@ export interface MetricsInfo {
 
 export type ProviderProtocol = 'local' | 'openai' | 'anthropic' | 'gemini';
 export type EmbeddingMode = 'local' | 'same_as_chat' | 'openai' | 'gemini';
-export type TranscriptionMode = 'none' | 'same_as_chat' | 'openai' | 'gemini';
+export type TranscriptionMode = 'none' | 'same_as_chat' | 'openai' | 'openai_chat_audio' | 'gemini';
 
 export interface ProviderPresetInfo {
   id: string;

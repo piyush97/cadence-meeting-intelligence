@@ -4,7 +4,152 @@
  */
 
 export const MAX_WAV_BYTES = 20 * 1024 * 1024;
+export const SILENCE_PEAK_THRESHOLD = 0.0015;
 const TARGET_SAMPLE_RATE = 16000;
+
+export function dedupeAudioInputDevices(devices: MediaDeviceInfo[]): MediaDeviceInfo[] {
+  const seen = new Set<string>();
+  const out: MediaDeviceInfo[] = [];
+  for (const d of devices) {
+    if (d.kind !== 'audioinput') continue;
+    const id = d.deviceId?.trim() || '';
+    if (!id || id === 'default' || id === 'communications') continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(d);
+  }
+  return out;
+}
+
+export function resolveAudioDeviceLabel(
+  track: MediaStreamTrack | undefined,
+  devices: MediaDeviceInfo[],
+): string {
+  if (!track) return 'System default microphone';
+  const rawLabel = track.label?.trim() || '';
+  if (rawLabel && !/^(default|communications)$/i.test(rawLabel)) {
+    return rawLabel;
+  }
+  const groupId = typeof track.getSettings === 'function' ? track.getSettings().groupId : undefined;
+  if (groupId) {
+    const matched = devices.find(
+      (d) =>
+        d.kind === 'audioinput' &&
+        d.groupId === groupId &&
+        d.deviceId !== 'default' &&
+        d.deviceId !== 'communications' &&
+        Boolean(d.deviceId?.trim()) &&
+        Boolean(d.label?.trim()),
+    );
+    if (matched?.label) {
+      return `Default (${matched.label.trim()})`;
+    }
+  }
+  return 'System default microphone';
+}
+
+export async function requestMicrophoneStream(selectedDeviceId: string): Promise<MediaStream> {
+  const baseAudio: MediaTrackConstraints = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: true,
+  };
+  const trimmed = selectedDeviceId.trim();
+
+  if (trimmed && trimmed !== 'default') {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { ...baseAudio, deviceId: { exact: trimmed } },
+        video: false,
+      });
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      if (name !== 'OverconstrainedError' && name !== 'NotFoundError') {
+        throw err;
+      }
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { ...baseAudio, deviceId: { ideal: trimmed } },
+          video: false,
+        });
+      } catch (err2) {
+        const name2 = err2 instanceof DOMException ? err2.name : '';
+        if (name2 !== 'OverconstrainedError' && name2 !== 'TypeError') {
+          throw err2;
+        }
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
+    }
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: baseAudio, video: false });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (name !== 'OverconstrainedError' && name !== 'TypeError') {
+      throw err;
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  }
+}
+
+export function computeMeterLevels(
+  analyser: AnalyserNode,
+  timeBuf: Float32Array<ArrayBuffer>,
+  freqBuf: Uint8Array<ArrayBuffer>,
+  barCount = 16,
+): { levels: number[]; rms: number; peak: number } {
+  if (typeof analyser.getFloatTimeDomainData === 'function') {
+    analyser.getFloatTimeDomainData(timeBuf);
+  } else {
+    const byteTime = new Uint8Array(new ArrayBuffer(timeBuf.length));
+    analyser.getByteTimeDomainData(byteTime);
+    for (let i = 0; i < timeBuf.length; i += 1) {
+      timeBuf[i] = (byteTime[i] - 128) / 128;
+    }
+  }
+
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < timeBuf.length; i += 1) {
+    const sample = timeBuf[i];
+    const abs = Math.abs(sample);
+    if (abs > peak) peak = abs;
+    sumSq += sample * sample;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, timeBuf.length));
+  const db = 20 * Math.log10(Math.max(rms, 1e-6));
+  const rmsNorm = Math.max(0, Math.min(1, (db + 58) / 50));
+
+  analyser.getByteFrequencyData(freqBuf);
+
+  const levels = new Array<number>(barCount);
+  if (peak < SILENCE_PEAK_THRESHOLD) {
+    levels.fill(0.08);
+    return { levels, rms, peak };
+  }
+
+  const sampleRate = analyser.context?.sampleRate || 48000;
+  const binHz = sampleRate / Math.max(1, analyser.fftSize);
+  const minFreq = 85;
+  const maxFreq = 4200;
+  const freqRatio = maxFreq / minFreq;
+
+  for (let i = 0; i < barCount; i += 1) {
+    const t = barCount > 1 ? i / (barCount - 1) : 0.5;
+    const targetHz = minFreq * Math.pow(freqRatio, t);
+    const binIdx = Math.max(
+      0,
+      Math.min(freqBuf.length - 1, Math.round(targetHz / Math.max(1e-6, binHz))),
+    );
+    const freqVal = freqBuf[binIdx] / 255;
+    const centerWeight = rmsNorm > 0.02 ? 1 - Math.abs(t - 0.5) * 0.45 : 0;
+    const energy = freqVal * 0.55 + rmsNorm * (0.45 + centerWeight * 0.25);
+    levels[i] = Math.max(0.08, Math.min(1, energy));
+  }
+
+  return { levels, rms, peak };
+}
 
 export function pickSupportedAudioMimeType(): string {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
@@ -106,11 +251,29 @@ export async function encodeAudioBufferToWav16kMono(buffer: AudioBuffer): Promis
   return encodePcm16MonoWav(mixToMonoSamples(buffer), buffer.sampleRate);
 }
 
+function measureBufferPeak(buffer: AudioBuffer): number {
+  let maxPeak = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i += 1) {
+      const abs = Math.abs(data[i]);
+      if (abs > maxPeak) maxPeak = abs;
+    }
+  }
+  return maxPeak;
+}
+
 export async function finalizeRecording(
   chunks: Blob[],
   mimeType: string,
   fallbackDurationSec: number,
-): Promise<{ file: File; durationSec: number; isWav: boolean }> {
+): Promise<{
+  file: File;
+  durationSec: number;
+  isWav: boolean;
+  peakAmplitude: number | null;
+  isSilent: boolean;
+}> {
   const effectiveMime = mimeType || chunks[0]?.type || 'audio/webm';
   const rawBlob = new Blob(chunks, { type: effectiveMime });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -123,12 +286,16 @@ export async function finalizeRecording(
         const buf = await rawBlob.arrayBuffer();
         const decoded = await ctx.decodeAudioData(buf.slice(0));
         const durationSec = Math.max(1, Math.round(decoded.duration || fallbackDurationSec));
+        const peakAmplitude = measureBufferPeak(decoded);
+        const isSilent = peakAmplitude < SILENCE_PEAK_THRESHOLD;
         const wavBlob = await encodeAudioBufferToWav16kMono(decoded);
         if (wavBlob.size <= MAX_WAV_BYTES) {
           return {
             file: new File([wavBlob], `cadence-recording-${stamp}.wav`, { type: 'audio/wav' }),
             durationSec,
             isWav: true,
+            peakAmplitude,
+            isSilent,
           };
         }
         const ext = extensionForMimeType(effectiveMime);
@@ -136,6 +303,8 @@ export async function finalizeRecording(
           file: new File([rawBlob], `cadence-recording-${stamp}${ext}`, { type: effectiveMime }),
           durationSec,
           isWav: false,
+          peakAmplitude,
+          isSilent,
         };
       } finally {
         await ctx.close().catch(() => undefined);
@@ -150,5 +319,7 @@ export async function finalizeRecording(
     file: new File([rawBlob], `cadence-recording-${stamp}${ext}`, { type: effectiveMime }),
     durationSec: Math.max(1, Math.round(fallbackDurationSec)),
     isWav: false,
+    peakAmplitude: null,
+    isSilent: false,
   };
 }

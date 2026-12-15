@@ -210,7 +210,7 @@ class MetricsOut(BaseModel):
 
 ProviderProtocol = Literal["local", "openai", "anthropic", "gemini"]
 EmbeddingMode = Literal["local", "same_as_chat", "openai", "gemini"]
-TranscriptionMode = Literal["none", "same_as_chat", "openai", "gemini"]
+TranscriptionMode = Literal["none", "same_as_chat", "openai", "openai_chat_audio", "gemini"]
 
 
 class ProviderPresetOut(BaseModel):

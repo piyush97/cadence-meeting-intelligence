@@ -8,6 +8,28 @@ import numpy as np
 from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
 
 
+def normalize_gemini_base_url(base_url: str) -> str:
+    """Strip trailing slashes and `/v1` or `/v1beta` suffixes so `/v1beta/...` builds cleanly."""
+    clean = base_url.strip().rstrip("/")
+    for suffix in ("/v1beta", "/v1"):
+        if clean.endswith(suffix):
+            clean = clean[: -len(suffix)].rstrip("/")
+            break
+    return clean
+
+
+def extract_gemini_text(data: dict) -> str:
+    """Extract non-thought response text from Gemini candidates."""
+    candidates = data.get("candidates") or []
+    if not candidates:
+        return ""
+    parts = candidates[0].get("content", {}).get("parts", [])
+    visible = [str(p.get("text", "")) for p in parts if not p.get("thought")]
+    if visible:
+        return "".join(visible).strip()
+    return "".join(str(p.get("text", "")) for p in parts).strip()
+
+
 class GeminiLLMProvider(LLMProvider):
     provider_name = "gemini"
 
@@ -20,7 +42,7 @@ class GeminiLLMProvider(LLMProvider):
         timeout: float = 45.0,
     ) -> None:
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = normalize_gemini_base_url(base_url)
         self.model_name = model_name
         self.timeout = timeout
 
@@ -66,8 +88,7 @@ class GeminiLLMProvider(LLMProvider):
         candidates = data.get("candidates") or []
         if not candidates:
             raise ValueError("Gemini returned no candidates")
-        parts = candidates[0].get("content", {}).get("parts", [])
-        text = "".join(p.get("text", "") for p in parts).strip()
+        text = extract_gemini_text(data)
         usage = data.get("usageMetadata") or {}
         return LLMResponse(
             text=text,
@@ -90,7 +111,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         timeout: float = 30.0,
     ) -> None:
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = normalize_gemini_base_url(base_url)
         self.model_name = model_name
         self.timeout = timeout
 
