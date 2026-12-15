@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { ArrowUp, ArrowUpRight, ChevronDown, RotateCcw } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, ChevronDown, RotateCcw, Square } from 'lucide-react';
 import type { ChatMessage, Citation, MeetingSummary, QueryTrace } from '../types/api';
 
 interface ChatPanelProps {
@@ -20,6 +20,7 @@ interface ChatPanelProps {
   selectedSpeaker: string | null;
   onSelectSpeaker?: (speaker: string | null) => void;
   onSendMessage: (query: string) => Promise<void>;
+  onStopStreaming?: () => void;
   onResetConversation: () => void;
   onClickCitation: (citation: Citation) => void;
   onInspectTrace: (trace: QueryTrace) => void;
@@ -159,6 +160,7 @@ export function ChatPanel({
   selectedSpeaker,
   onSelectSpeaker,
   onSendMessage,
+  onStopStreaming,
   onResetConversation,
   onClickCitation,
   onInspectTrace,
@@ -201,6 +203,9 @@ export function ChatPanel({
   };
 
   const activeScopeMeeting = meetings.find((m) => m.id === scopeMeetingId) || null;
+  const lastMsg = messages[messages.length - 1];
+  const waitingForFirstToken =
+    isLoading && (!lastMsg || lastMsg.role !== 'assistant' || !lastMsg.content);
 
   return (
     <section
@@ -267,18 +272,44 @@ export function ChatPanel({
               const trace = msg.trace;
               const blocked = trace && !trace.guardrails.input_passed;
               const abstained = trace?.abstained;
+              const isStreaming = Boolean(msg.streaming);
+              const isStopped = Boolean(msg.stopped);
+
+              if (isStreaming && !msg.content && msg.citations.length === 0) {
+                return null;
+              }
 
               return (
                 <article key={msg.id} className="max-w-[70ch] space-y-3">
-                  {renderFormattedText(msg.content, msg.citations, onClickCitation)}
+                  {msg.content && (
+                    <div>
+                      {renderFormattedText(msg.content, msg.citations, onClickCitation)}
+                      {isStreaming && (
+                        <span
+                          aria-hidden="true"
+                          className="inline-block w-1.5 h-4 align-middle mt-1 rounded-full animate-pulse"
+                          style={{ backgroundColor: 'var(--accent-blue)' }}
+                        />
+                      )}
+                    </div>
+                  )}
 
-                  {(msg.citations.length > 0 || trace) && (
+                  {(msg.citations.length > 0 || trace || isStreaming || isStopped) && (
                     <div
                       className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-3 text-[12px]"
                       style={{ borderColor: 'var(--border-soft)', color: 'var(--ink-muted)' }}
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        {blocked ? (
+                        {isStreaming ? (
+                          <span className="font-semibold" style={{ color: 'var(--accent-blue)' }}>
+                            Streaming · {msg.citations.length} candidate source
+                            {msg.citations.length === 1 ? '' : 's'}
+                          </span>
+                        ) : isStopped ? (
+                          <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                            Stopped before completion
+                          </span>
+                        ) : blocked ? (
                           <span className="font-semibold" style={{ color: 'var(--accent-danger)' }}>
                             Blocked by guardrail
                           </span>
@@ -332,7 +363,7 @@ export function ChatPanel({
               );
             })}
 
-            {isLoading && (
+            {waitingForFirstToken && (
               <div className="max-w-[60ch] space-y-2.5 py-2" aria-label="Searching transcripts">
                 <div className="skeleton-line h-4 w-[82%]" />
                 <div className="skeleton-line h-4 w-[94%]" />
@@ -381,15 +412,32 @@ export function ChatPanel({
               className="flex-1 resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.4] py-1.5 max-h-36"
               style={{ color: 'var(--ink-primary)' }}
             />
-            <button
-              type="submit"
-              disabled={!draft.trim() || isLoading}
-              aria-label="Ask"
-              className="w-9 h-9 rounded-full text-white flex items-center justify-center shrink-0 press-scale disabled:opacity-30"
-              style={{ backgroundColor: 'var(--accent-blue)' }}
-            >
-              <ArrowUp className="w-4 h-4 stroke-[2.25]" />
-            </button>
+            {isLoading && onStopStreaming ? (
+              <button
+                type="button"
+                onClick={onStopStreaming}
+                aria-label="Stop generating"
+                title="Stop generating"
+                className="w-9 h-9 rounded-full border flex items-center justify-center shrink-0 press-scale"
+                style={{
+                  backgroundColor: 'var(--bg-parchment)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!draft.trim() || isLoading}
+                aria-label="Ask"
+                className="w-9 h-9 rounded-full text-white flex items-center justify-center shrink-0 press-scale disabled:opacity-30"
+                style={{ backgroundColor: 'var(--accent-blue)' }}
+              >
+                <ArrowUp className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-2 text-[12px]">

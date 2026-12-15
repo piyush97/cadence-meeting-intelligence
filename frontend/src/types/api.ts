@@ -151,7 +151,26 @@ export interface ChatMessage {
   citations: Citation[];
   trace_id?: string | null;
   trace?: QueryTrace;
+  streaming?: boolean;
+  stopped?: boolean;
   created_at: string;
+}
+
+export interface StreamSourcesEvent {
+  conversation_id: string;
+  trace_id: string;
+  citations: Citation[];
+  provider: string;
+  model: string;
+  embed_ms: number;
+  retrieval_ms: number;
+}
+
+export interface SnippetTranscriptionResponse {
+  text: string;
+  provider: string;
+  model: string;
+  latency_ms: number;
 }
 
 export interface HealthInfo {

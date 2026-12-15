@@ -22,7 +22,7 @@ import {
   fetchMeetings,
   fetchTraces,
   patchActionItemStatus,
-  sendChatQuery,
+  streamChatQuery,
 } from './lib/api';
 import {
   getRuntimeInfo,
@@ -86,6 +86,7 @@ export function App() {
   });
 
   const askInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
 
   const allSpeakers = useMemo(() => {
     const set = new Set<string>();
@@ -289,7 +290,23 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopStreaming = useCallback(() => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+  }, []);
+
   const handleSendMessage = async (query: string) => {
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    const streamId = `stream_${Date.now()}`;
     const tempUser: ChatMessage = {
       id: `local_${Date.now()}`,
       role: 'user',
@@ -297,33 +314,87 @@ export function App() {
       citations: [],
       created_at: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, tempUser]);
+    const streamPlaceholder: ChatMessage = {
+      id: streamId,
+      role: 'assistant',
+      content: '',
+      citations: [],
+      streaming: true,
+      created_at: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, tempUser, streamPlaceholder]);
     setChatLoading(true);
     setErrorBanner(null);
 
     try {
-      const resp = await sendChatQuery({
+      const finalResp = await streamChatQuery({
         query,
         conversationId,
         meetingIds: scopeMeetingId ? [scopeMeetingId] : null,
         speaker: selectedSpeaker,
+        signal: controller.signal,
+        onSources: (ev) => {
+          if (ev.conversation_id) {
+            setConversationId(ev.conversation_id);
+          }
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === streamId
+                ? { ...m, citations: ev.citations, trace_id: ev.trace_id }
+                : m,
+            ),
+          );
+        },
+        onDelta: (deltaText) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === streamId ? { ...m, content: m.content + deltaText } : m)),
+          );
+        },
+        onDone: (resp) => {
+          setConversationId(resp.conversation_id);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === streamId
+                ? {
+                    id: resp.message_id,
+                    role: 'assistant',
+                    content: resp.answer,
+                    citations: resp.citations,
+                    trace_id: resp.trace_id,
+                    trace: resp.trace,
+                    streaming: false,
+                    created_at: resp.trace.created_at,
+                  }
+                : m,
+            ),
+          );
+          setActiveTrace(resp.trace);
+          setRecentTraces((prev) => [resp.trace, ...prev].slice(0, 25));
+        },
       });
-      setConversationId(resp.conversation_id);
-      const assistantMsg: ChatMessage = {
-        id: resp.message_id,
-        role: 'assistant',
-        content: resp.answer,
-        citations: resp.citations,
-        trace_id: resp.trace_id,
-        trace: resp.trace,
-        created_at: resp.trace.created_at,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-      setActiveTrace(resp.trace);
-      setRecentTraces((prev) => [resp.trace, ...prev].slice(0, 25));
+
+      if (finalResp === null) {
+        setMessages((prev) =>
+          prev
+            .map((m) =>
+              m.id === streamId ? { ...m, streaming: false, stopped: Boolean(m.content) } : m,
+            )
+            .filter((m) => !(m.id === streamId && !m.content)),
+        );
+      }
     } catch (err) {
+      setMessages((prev) =>
+        prev
+          .map((m) =>
+            m.id === streamId ? { ...m, streaming: false, stopped: Boolean(m.content) } : m,
+          )
+          .filter((m) => !(m.id === streamId && !m.content)),
+      );
       setErrorBanner(err instanceof Error ? err.message : 'Failed to send chat query');
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
       setChatLoading(false);
     }
   };
@@ -342,6 +413,9 @@ export function App() {
   };
 
   const handleNewChat = () => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setChatLoading(false);
     setMessages([]);
     setConversationId(null);
     askInputRef.current?.focus();
@@ -528,6 +602,7 @@ export function App() {
           selectedSpeaker={selectedSpeaker}
           onSelectSpeaker={setSelectedSpeaker}
           onSendMessage={handleSendMessage}
+          onStopStreaming={handleStopStreaming}
           onResetConversation={handleNewChat}
           onClickCitation={(c) => void handleClickCitation(c)}
           onInspectTrace={(trace) => {
