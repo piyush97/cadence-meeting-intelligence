@@ -29,6 +29,7 @@ import {
   getSidecarStatus,
   hasCustomApiBaseUrl,
   isTauriDesktop,
+  listenDesktopEvent,
   setDetectedSidecarBaseUrl,
   type DesktopRuntimeInfo,
 } from './lib/platform';
@@ -172,6 +173,19 @@ export function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
 
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        setUploadInitialTab('record');
+        setUploadOpen(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'Space') {
+        e.preventDefault();
+        setUploadOpen(false);
+        setSettingsOpen(false);
+        requestAnimationFrame(() => askInputRef.current?.focus());
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setSidebarCollapsed((prev) => !prev);
@@ -247,7 +261,7 @@ export function App() {
     requestAnimationFrame(() => setHighlightedUtteranceId(utteranceId));
   };
 
-  const handleClickCitation = async (citation: Citation) => {
+  const handleClickCitation = useCallback(async (citation: Citation) => {
     setSheetTab('transcript');
     if (citation.meeting_id !== sheetMeetingId) {
       setSheetMeetingId(citation.meeting_id);
@@ -258,7 +272,23 @@ export function App() {
     requestAnimationFrame(() => {
       setTimeout(() => setHighlightedUtteranceId(citation.utterance_id), 60);
     });
-  };
+  }, [sheetMeetingId]);
+
+  useEffect(() => {
+    const unlistenIndexed = listenDesktopEvent('cadence://meeting-indexed', () => {
+      void fetchMeetings().then(setMeetings).catch(() => undefined);
+      void fetchHealth().then(setHealth).catch(() => undefined);
+    });
+    const unlistenCitation = listenDesktopEvent<Citation>('cadence://open-citation', (citation) => {
+      if (citation?.meeting_id) {
+        void handleClickCitation(citation);
+      }
+    });
+    return () => {
+      unlistenIndexed();
+      unlistenCitation();
+    };
+  }, [handleClickCitation]);
 
   const handleToggleActionItem = async (item: ActionItem) => {
     const nextStatus = item.status === 'done' ? 'open' : 'done';
