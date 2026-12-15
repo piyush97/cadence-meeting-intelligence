@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg-canvas: light-dark(#f6f8fb, #0f141c);
+  --bg-surface: light-dark(#ffffff, #161c26);
+  --bg-subtle: light-dark(#edf1f7, #1e2634);
+  --bg-elevated: light-dark(#ffffff, #1b2230);
+  --ink-primary: light-dark(#101828, #f1f5f9);
+  --ink-secondary: light-dark(#475467, #94a3b8);
+  --ink-muted: light-dark(#667085, #64748b);
+  --border-subtle: light-dark(#e2e8f0, #273244);
+  --border-strong: light-dark(#cbd5e1, #36455d);
+  --accent-cobalt: light-dark(#1d4ed8, #60a5fa);
+  --accent-cobalt-soft: light-dark(#eff6ff, #172554);
+  --accent-teal: light-dark(#0f766e, #2dd4bf);
+  --accent-teal-soft: light-dark(#f0fdfa, #042f2e);
+  --accent-amber: light-dark(#b45309, #fbbf24);
+  --accent-amber-soft: light-dark(#fffbeb, #451a03);
+  --accent-rose: light-dark(#be123c, #fb7185);
+  --accent-rose-soft: light-dark(#fff1f2, #4c0519);
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-cobalt);
+  outline-offset: 2px;
+}
+
+/* Native <dialog> modal scroll containment & backdrop styling */
+dialog:modal {
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  padding: 0;
+  max-width: min(640px, calc(100vw - 2rem));
+  width: 100%;
+  margin: auto;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(3px);
+}
+
+@keyframes citePulse {
+  0% {
+    background-color: var(--accent-cobalt-soft);
+    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+  }
+  70% {
+    background-color: var(--accent-cobalt-soft);
+    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+  }
+}
+
+.utterance-cited {
+  background-color: var(--accent-cobalt-soft);
+  box-shadow: inset 3px 0 0 var(--accent-cobalt);
+  animation: citePulse 2.4s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .utterance-cited {
+    animation: none;
+  }
+}
