@@ -85,8 +85,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Build and push frontend container image
         if: matrix.name == 'frontend'
@@ -97,8 +97,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy-summary:
     needs: publish-images
@@ -123,12 +123,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Trigger optional deploy webhook
-        if: ${{ secrets.DEPLOY_WEBHOOK_URL != '' }}
         env:
           DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
+          url = os.environ.get("DEPLOY_WEBHOOK_URL", "").strip()
+          if not url:
+              print("No DEPLOY_WEBHOOK_URL configured; skipping webhook.")
+              raise SystemExit(0)
           payload = {
               "repository": "${{ github.repository }}",
               "ref": "${{ github.ref_name }}",
@@ -139,7 +142,7 @@ jobs:
               },
           }
           req = urllib.request.Request(
-              os.environ["DEPLOY_WEBHOOK_URL"],
+              url,
               data=json.dumps(payload).encode(),
               headers={"Content-Type": "application/json"},
               method="POST",
