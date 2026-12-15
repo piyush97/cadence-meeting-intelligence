@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -14,6 +15,12 @@ from app.providers.local_hash import LocalExtractiveLLMProvider, LocalHashEmbedd
 from app.providers.openai_compat import OpenAICompatEmbeddingProvider, OpenAICompatLLMProvider
 
 logger = get_logger("providers")
+
+_SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s'\"]+", re.IGNORECASE)
+
+
+def _redact_error(exc: Exception) -> str:
+    return _SECRET_QUERY_RE.sub(r"\1[REDACTED]", str(exc))
 
 
 class ResilientLLMProvider(LLMProvider):
@@ -41,7 +48,7 @@ class ResilientLLMProvider(LLMProvider):
                 extra={
                     "extra_data": {
                         "primary_provider": self.primary.provider_name,
-                        "error": str(exc),
+                        "error": _redact_error(exc),
                     }
                 },
             )
@@ -68,7 +75,7 @@ class ResilientEmbeddingProvider(EmbeddingProvider):
                 extra={
                     "extra_data": {
                         "primary_provider": self.primary.provider_name,
-                        "error": str(exc),
+                        "error": _redact_error(exc),
                     }
                 },
             )

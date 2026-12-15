@@ -104,6 +104,27 @@ function renderFormattedText(
       {lines.map((line, i) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={i} className="h-1" />;
+        if (/^---+$/.test(trimmed)) {
+          return (
+            <hr
+              key={i}
+              className="my-2 border-0 border-t"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            />
+          );
+        }
+        const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed);
+        if (headingMatch) {
+          return (
+            <div
+              key={i}
+              className="text-[13px] font-semibold pt-1.5"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              {renderInline(headingMatch[1])}
+            </div>
+          );
+        }
         if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
           return (
             <div key={i} className="flex items-start gap-2 pl-1">

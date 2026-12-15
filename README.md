@@ -24,51 +24,95 @@ Main 3-pane workspace:
 
 ---
 
-## Quick setup
+## How to run Cadence
 
-Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you set credentials for OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically.
+Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you configure OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically and falls back cleanly to local mode if a remote endpoint is unreachable.
 
-### 1. Docker Compose (recommended)
+First, clone the repository:
 
 ```bash
-cp .env.example .env   # Optional: add OPENAI_API_KEY or GEMINI_API_KEY
+git clone https://github.com/piyush97/cadence-meeting-intelligence.git
+cd cadence-meeting-intelligence
+cp .env.example .env   # Optional: leave blank for zero-key offline mode, or add an API key
+```
+
+### Option 1: Docker Compose (fastest way to try it)
+
+Prerequisites: Docker and Docker Compose.
+
+```bash
 docker compose up --build
 ```
 
-- Web UI: `http://localhost:3000`
-- Backend API and OpenAPI docs: `http://localhost:8000/docs`
+- Open the web app at `http://localhost:3000`
+- Open the backend API docs at `http://localhost:8000/docs`
+- Press `Ctrl+C` or run `docker compose down` to stop (meeting data persists in the `cadence_data` Docker volume).
 
-### 2. Local web development
+### Option 2: Local web development
 
-Prerequisites: Python `>=3.12` with `uv`, Node.js `>=20`, and `ffmpeg` (optional, for audio normalization).
+Prerequisites: Python `>=3.12` with `uv`, Node.js `>=20`, and `ffmpeg` (only needed if you upload audio recordings).
 
 ```bash
-# Terminal 1 — Backend (http://127.0.0.1:8000)
+# Terminal 1 — Backend API (http://127.0.0.1:8000)
 cd backend
 uv sync
 uv run uvicorn app.main:app --reload --port 8000
 
-# Terminal 2 — Frontend (http://127.0.0.1:5173, proxies /api -> :8000)
+# Terminal 2 — Frontend UI (http://127.0.0.1:5173, proxies /api -> :8000)
 cd frontend
 npm install
 npm run dev
 ```
 
-### 3. Native desktop app (Rust + Tauri v2)
+You can also use the Makefile shortcuts (`make dev-backend` and `make dev-frontend`) from the repo root.
+
+### Option 3: Native desktop app (Rust + Tauri v2)
 
 Cadence includes a Rust Tauri v2 shell (`frontend/src-tauri/`) for Linux, macOS, and Windows. It uses the OS WebView instead of bundling Chromium and wires up native file dialogs.
 
 Prerequisites: Rust toolchain (`rustup`), plus OS WebView prerequisites ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
 ```bash
-# Start backend in one terminal:
+# Terminal 1 — Start the backend API
 cd backend && uv run uvicorn app.main:app --port 8000
 
-# Launch native desktop window (or build release binary/installer):
+# Terminal 2 — Launch the native desktop window
 cd frontend
-npm run tauri:dev      # Development desktop app
-npm run tauri:build    # Release bundle (.AppImage/.deb, .dmg, .msi/.exe)
+npm install
+npm run tauri:dev
 ```
+
+To build a release installer for your current OS (`.AppImage`/`.deb` on Linux, `.dmg` on macOS, `.msi`/`.exe` on Windows):
+
+```bash
+cd frontend && npm run tauri:build
+```
+
+*(Packaging a self-contained single-click executable that bundles the backend as a Tauri sidecar and publishes GitHub Release binaries is planned right after initial open-source publication.)*
+
+### Configuring AI providers (`.env`)
+
+| Mode | Environment variables | Notes |
+| :--- | :--- | :--- |
+| Zero-key local (default) | `CADENCE_PROVIDER=local` (or leave all keys empty) | Deterministic 256-dim n-gram embeddings + grounded extractive answers; offline and free. |
+| OpenAI | `OPENAI_API_KEY=...` | Uses `gpt-4o-mini`, `text-embedding-3-small`, and `whisper-1` for audio uploads. |
+| Google Gemini | `GEMINI_API_KEY=...` | Uses `gemini-2.5-flash` and `text-embedding-004`, plus multimodal audio transcription. |
+| Local Ollama | `CADENCE_PROVIDER=ollama` + `OLLAMA_BASE_URL=http://localhost:11434/v1` | Runs against local models (`llama3.2` + `nomic-embed-text` by default). |
+| 9Router / OpenAI-compatible | `NINEROUTER_URL=...` + `NINEROUTER_KEY=...` | Routes through any OpenAI-compatible proxy or gateway. |
+
+### First 2-minute walkthrough
+
+1. Open `http://localhost:5173` (local dev) or `http://localhost:3000` (Docker). Four sample meetings are already indexed in the left rail.
+2. Click one of the suggested prompts in the right chat pane — or ask your own cross-meeting question, such as *"What caused the Stripe webhook timeout and what did the team decide?"*
+3. Click any inline `[C1 · 03:10]` citation chip in the answer to jump straight to that meeting and highlight the cited speaker turn.
+4. Click **Inspect trace** under any answer (or **RAG trace** in the top bar) to view stage-by-stage latencies, guardrail status, token budget usage, and the BM25, vector, and RRF rank breakdown for every retrieved chunk.
+5. Switch to the **Decisions & actions** tab to review extracted decisions and check off action items, or click **Ingest transcript / audio** to upload a `.txt`, `.vtt`, `.srt`, `.md`, or audio file.
+
+### Troubleshooting
+
+- **Ports already in use:** Change `--port` on `uvicorn` or `vite`, or update `docker-compose.yml` port mappings (`3000:80`, `8000:8000`). In the desktop app, click the gear icon to point at a custom backend URL.
+- **Audio transcription returns HTTP 422:** Set `OPENAI_API_KEY` or `GEMINI_API_KEY` in `.env` and restart the backend; offline local mode only ingests text transcripts.
+- **Switching embedding providers:** If you start in `local` mode and later add `OPENAI_API_KEY` or `GEMINI_API_KEY`, Cadence detects the embedding dimension mismatch on startup and automatically re-embeds existing chunks.
 
 ---
 

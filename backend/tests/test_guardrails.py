@@ -45,3 +45,9 @@ def test_output_guardrail_strips_invalid_citations():
     assert res.invalid_citations_removed == 1
     assert len(res.citations) == 1
     assert res.citations[0].citation_key == "C1"
+
+    grouped = verify_output("See details [C1, C99].", chunks)
+    assert "[C1]" in grouped.cleaned_text
+    assert "[C99]" not in grouped.cleaned_text
+    assert grouped.invalid_citations_removed == 1
+    assert len(grouped.citations) == 1
