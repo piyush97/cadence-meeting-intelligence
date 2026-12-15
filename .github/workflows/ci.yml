@@ -38,3 +38,79 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  tauri-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux WebKit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libgtk-3-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Build frontend dist
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Run Rust check and clippy
+        working-directory: frontend/src-tauri
+        run: |
+          cargo check
+          cargo clippy --all-targets -- -D warnings
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack with Docker Compose
+        env:
+          CADENCE_PROVIDER: local
+        run: docker compose up -d --build
+      - name: Verify health, security headers, and grounded RAG query
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          for url in ("http://127.0.0.1:8000/api/health", "http://127.0.0.1:3000/healthz"):
+              for _ in range(30):
+                  try:
+                      with urllib.request.urlopen(url, timeout=2) as res:
+                          if res.status == 200:
+                              break
+                  except Exception:
+                      time.sleep(2)
+              else:
+                  raise SystemExit(f"Timed out waiting for {url}")
+
+          with urllib.request.urlopen("http://127.0.0.1:3000/healthz", timeout=5) as res:
+              assert res.status == 200
+              assert res.headers.get("X-Content-Type-Options") == "nosniff", dict(res.headers)
+
+          with urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=5) as res:
+              health = json.loads(res.read().decode())
+              assert health["meetings_count"] >= 4, health
+
+          req = urllib.request.Request(
+              "http://127.0.0.1:3000/api/chat",
+              data=json.dumps({"query": "What caused the Stripe webhook timeout in the checkout postmortem?"}).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=10) as res:
+              chat = json.loads(res.read().decode())
+              assert len(chat.get("citations", [])) >= 1, chat
+          print("Docker smoke test passed.")
+          PY
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v

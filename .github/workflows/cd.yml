@@ -1,0 +1,149 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Backend lint, tests, and local RAG eval gate
+        working-directory: backend
+        env:
+          CADENCE_PROVIDER: local
+        run: |
+          uv sync --frozen
+          uv run ruff check app tests evals
+          uv run pytest -v
+          uv run python evals/run_eval.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend build check
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  publish-images:
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            image_suffix: cadence-backend
+          - name: frontend
+            context: ./frontend
+            image_suffix: cadence-frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image_suffix }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+
+      - name: Build and push backend container image
+        if: matrix.name == 'backend'
+        id: build-backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push frontend container image
+        if: matrix.name == 'frontend'
+        id: build-frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-summary:
+    needs: publish-images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write container release summary
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          OWNER_LOWER="${OWNER,,}"
+          {
+            echo "## Cadence CD Container Release"
+            echo ""
+            echo "- **Ref:** \`${{ github.ref_name }}\`"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo "- **Backend Image:** \`ghcr.io/${OWNER_LOWER}/cadence-backend:sha-${{ github.sha }}\`"
+            echo "- **Frontend Image:** \`ghcr.io/${OWNER_LOWER}/cadence-frontend:sha-${{ github.sha }}\`"
+            echo ""
+            echo "\`\`\`bash"
+            echo "docker pull ghcr.io/${OWNER_LOWER}/cadence-backend:latest"
+            echo "docker pull ghcr.io/${OWNER_LOWER}/cadence-frontend:latest"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trigger optional deploy webhook
+        if: ${{ secrets.DEPLOY_WEBHOOK_URL != '' }}
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          payload = {
+              "repository": "${{ github.repository }}",
+              "ref": "${{ github.ref_name }}",
+              "sha": "${{ github.sha }}",
+              "images": {
+                  "backend": "ghcr.io/${{ github.repository_owner }}/cadence-backend",
+                  "frontend": "ghcr.io/${{ github.repository_owner }}/cadence-frontend",
+              },
+          }
+          req = urllib.request.Request(
+              os.environ["DEPLOY_WEBHOOK_URL"],
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as res:
+              print("Deploy webhook status:", res.status)
+          PY

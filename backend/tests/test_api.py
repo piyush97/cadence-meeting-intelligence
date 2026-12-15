@@ -98,3 +98,12 @@ def test_api_lifecycle_seed_chat_trace_ingest_and_delete(tmp_path: Path):
         )
         assert audio_res.status_code == 422
         assert "OPENAI_API_KEY" in audio_res.json()["detail"]
+
+
+def test_request_id_and_cors_wildcard_no_credentials(tmp_path: Path):
+    with _make_client(tmp_path) as client:
+        res = client.get("/api/health", headers={"Origin": "https://example.com"})
+        assert res.status_code == 200
+        assert res.headers.get("x-request-id", "").startswith("req_")
+        assert res.headers.get("access-control-allow-origin") == "*"
+        assert res.headers.get("access-control-allow-credentials") is None
