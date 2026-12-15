@@ -1,0 +1,27 @@
+# Mobile v3.2 Launch Readiness & Rollout Sync
+Date: 2026-10-28
+
+[00:00] Priya Nair: Welcome to the Mobile v3.2 Launch Readiness check. Our target App Store and Play Store submission date is November 2, with progressive rollout starting November 5. Let's review open blockers, telemetry, and rollout safety.
+[00:32] Elena Rostova: Good news first: the `checkout_idempotency_key` and Pay Now double-tap lock from last week's checkout postmortem are merged and verified in QA on both iOS 18 and Android 15.
+[01:05] Devon Park: Backend verification confirmed zero duplicate payment intents across 500 simulated flaky-network retries in staging.
+[01:30] Elena Rostova: However, we still have two open issues before we can call a final Go. Issue one is an offline sync race condition when a user edits a checklist offline and reconnects on a weak LTE connection.
+[02:06] Maya Chen: How severe is the offline sync race condition? Does it lose user edits or just duplicate items?
+[02:32] Elena Rostova: About 3.2% of offline reconnects overwrite newer server timestamps because the mobile SQLite queue replays mutations without sending the `base_version` ETag header.
+[03:04] Devon Park: If the client includes `base_version` on `PATCH /sync/mutations`, the backend can return `409 Conflict` with the latest state so the app merges cleanly instead of blindly overwriting.
+[03:38] Elena Rostova: I already have a branch patching the SQLite mutation queue to attach `base_version`. QA needs 48 hours of airplane-mode regression testing once merged.
+[04:08] Priya Nair: Let's treat that as a hard launch blocker. Issue two: what's happening with push notification latency on Android?
+[04:36] Elena Rostova: In beta telemetry, iOS APNs delivery is 1.1 seconds median, while Android FCM delivery spiked to 14 seconds median for backgrounded devices.
+[05:06] Devon Park: We traced the Android spike to FCM `priority: "normal"` being throttled by Doze mode on Pixel and Samsung devices, plus our worker batching push jobs every 10 seconds.
+[05:40] Lucas Morales: Be careful switching everything to `priority: "high"`—FCM throttles high-priority quotas if non-urgent marketing messages abuse it.
+[06:12] Maya Chen: Good catch. Let's split notification tiers cleanly. We decided to use FCM `priority: "high"` strictly for time-sensitive order alerts and security prompts, while keeping marketing digests on `priority: "normal"` with 1-second worker flush intervals.
+[06:48] Priya Nair: What about the enterprise SSO deep-link flow that Acme Corp requested for Mobile v3.2?
+[07:16] Lucas Morales: Security hasn't signed off on the SAML universal-link redirect validation yet—we're reviewing that in next week's Enterprise Security Sync. If we ship SSO enabled globally on November 5, we risk an unverified redirect path.
+[07:50] Elena Rostova: We wrapped the entire SAML mobile flow behind the `mobile_sso_v1` LaunchDarkly feature flag, defaulted to `false`.
+[08:20] Priya Nair: Perfect. We agreed to ship Mobile v3.2 with `mobile_sso_v1` dark-launched (`false`) and only enable it for Acme Corp's tenant after Lucas completes the SAML security audit.
+[08:52] Maya Chen: Let's lock the progressive rollout schedule so we don't repeat an unguarded traffic spike.
+[09:20] Elena Rostova: We agreed on a staged rollout: 5% of production traffic on November 5, 25% on November 7 if crash-free sessions stay above 99.7% and checkout p95 stays under 200ms, and 100% on November 10.
+[09:56] Priya Nair: Let's assign final pre-submission owners. Elena, when will the `base_version` sync fix and airplane-mode QA wrap up?
+[10:22] Elena Rostova: I will merge the `base_version` offline sync fix by October 29 and complete QA sign-off by October 31 before submitting to App Store Connect.
+[10:54] Devon Park: I will split the FCM notification priority queues and reduce SQS push batch flush latency to 1 second by October 30.
+[11:24] Lucas Morales: I will add the crash-free session and `checkout_idempotency_key` error-rate gates to our release dashboard by November 3.
+[11:55] Priya Nair: Conditional Go approved—pending Elena's October 31 offline sync QA sign-off. Thanks everyone.

@@ -1,0 +1,29 @@
+# Q4 Architecture Review: Postgres Scaling, Redis Sessions, and Event Bus
+Date: 2026-10-14
+
+[00:00] Maya Chen: Welcome everyone to the Q4 Architecture Review. Today we need to lock three infrastructure decisions before the holiday traffic ramp: database scaling on the orders cluster, session caching, and replacing our polling webhook workers with an event bus.
+[00:28] Devon Park: Let me kick off with Postgres. Right now our primary orders database sits at 74% CPU during peak checkout windows. We evaluated full horizontal sharding in Citus versus adding two dedicated read replicas plus PgBouncer transaction pooling.
+[01:02] Lucas Morales: What is the operational blast radius of Citus right now? Our SRE rotation only has four engineers, and cross-shard joins on reporting queries will add months of migration risk.
+[01:30] Devon Park: Agreed. Telemetry shows 82% of load is analytical and order-history reads. Write QPS is under 1,400 per second, so a single primary can handle writes for at least 14 more months if we offload reads and fix connection churn.
+[02:04] Maya Chen: Wait—what is the current PgBouncer pool cap? Last quarter we bumped max client connections without tightening server pool size.
+[02:26] Devon Park: Right now `default_pool_size` is 40 per database node, and each FastAPI worker opens up to 15 SQLAlchemy connections. That leaves almost zero headroom during retry spikes.
+[02:55] Priya Nair: From product, we cannot afford a two-month feature freeze for sharding. We need checkout latency under 180 milliseconds p95 before November 15.
+[03:20] Maya Chen: Let's lock the database decision. We agreed to defer Postgres sharding until Q2 next year and move forward with two dedicated read replicas plus PgBouncer transaction pooling capped at 25 backend connections per pod.
+[03:54] Devon Park: I will update the Terraform RDS module and PgBouncer pool limits by October 18 so we have load-test numbers before the next sprint.
+[04:22] Maya Chen: Next topic: session caching. Right now auth middleware hits Postgres on every API call to validate session tokens.
+[04:48] Lucas Morales: If we move session validation to Redis, we need a clear failure mode. If Redis evicts keys or restarts, users shouldn't get corrupt permissions—just a clean fallback to Postgres or re-auth.
+[05:18] Devon Park: I benchmarked Redis Cluster with 15-minute sliding TTLs and HMAC-signed session tokens. Read latency drops from 18 milliseconds to 1.4 milliseconds p95, and Postgres auth queries drop by 91%.
+[05:49] Elena Rostova: Will mobile clients need any header or token format changes for Redis-backed sessions?
+[06:10] Devon Park: Zero mobile changes—the opaque bearer token stays identical, only the server-side lookup layer moves to Redis with Postgres as read-through fallback.
+[06:36] Maya Chen: Approved. We decided to deploy Redis Cluster for session caching with read-through Postgres fallback and a hard 4 GB memory cap with `volatile-lru` eviction.
+[07:05] Lucas Morales: I will configure Redis TLS, ACL credentials, and Prometheus eviction alerts by October 21.
+[07:38] Priya Nair: Last item is the event bus for asynchronous order fulfillment and invoice emails. Currently cron workers poll the `outbox_events` table every five seconds.
+[08:08] Devon Park: Polling creates tail latency spikes and dead-row bloat in Postgres. We compared Amazon SQS plus SNS against self-hosted Kafka.
+[08:40] Lucas Morales: Self-hosted Kafka means managing ZooKeeper or KRaft brokers and disk rebalancing. Unless we need replayable multi-terabyte streams, managed SQS with a Dead Letter Queue is much simpler to operate.
+[09:12] Elena Rostova: On mobile push notifications, we only need at-least-once delivery with idempotent push handlers, under 2 seconds end-to-end.
+[09:42] Devon Park: SQS FIFO queues give us ordering per `order_id` and native DLQ redrive without running broker infrastructure.
+[10:15] Maya Chen: Consensus reached. We decided to standardize on transactional outbox publishing to AWS SNS and SQS FIFO instead of self-hosted Kafka, with a 14-day Dead Letter Queue retention.
+[10:48] Devon Park: I'll draft the ADR for the SNS/SQS outbox relay and circulate it for review by Monday, October 19.
+[11:18] Priya Nair: Also, can we add synthetic canary checks on checkout latency in Grafana so we catch connection pool saturation early?
+[11:44] Lucas Morales: Yes, I will add a p95 checkout latency and PgBouncer wait-queue panel to the SRE dashboard before Friday.
+[12:12] Maya Chen: Great session. Summary is locked: read replicas + PgBouncer, Redis sessions, and SNS/SQS FIFO outbox. Let's reconvene next week after the Terraform rollout.
