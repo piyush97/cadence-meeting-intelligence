@@ -6,6 +6,12 @@ import type {
   MeetingDetail,
   MeetingSummary,
   MetricsInfo,
+  ProviderModelsResponse,
+  ProviderProtocol,
+  ProviderSettingsOut,
+  ProviderSettingsSaveResponse,
+  ProviderSettingsUpdatePayload,
+  ProviderTestResponse,
   QueryTrace,
 } from '../types/api';
 
@@ -127,4 +133,52 @@ export async function sendChatQuery(params: {
 export async function fetchTraces(): Promise<QueryTrace[]> {
   const resp = await fetch(apiUrl('/api/traces?limit=25'));
   return handleJson<QueryTrace[]>(resp);
+}
+
+export async function fetchProviderSettings(): Promise<ProviderSettingsOut> {
+  const resp = await fetch(apiUrl('/api/settings/providers'));
+  return handleJson<ProviderSettingsOut>(resp);
+}
+
+export async function saveProviderSettings(
+  payload: ProviderSettingsUpdatePayload,
+): Promise<ProviderSettingsSaveResponse> {
+  const resp = await fetch(apiUrl('/api/settings/providers'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<ProviderSettingsSaveResponse>(resp);
+}
+
+export async function testProviderConnection(
+  payload: ProviderSettingsUpdatePayload & {
+    target: 'chat' | 'embeddings' | 'transcription';
+  },
+): Promise<ProviderTestResponse> {
+  const resp = await fetch(apiUrl('/api/settings/providers/test'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<ProviderTestResponse>(resp);
+}
+
+export async function fetchProviderModels(payload: {
+  protocol: ProviderProtocol;
+  base_url: string;
+  api_key?: string | null;
+  section?: 'chat' | 'embeddings' | 'transcription';
+}): Promise<ProviderModelsResponse> {
+  const resp = await fetch(apiUrl('/api/settings/providers/models'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      protocol: payload.protocol,
+      base_url: payload.base_url,
+      api_key: payload.api_key ?? null,
+      section: payload.section ?? 'chat',
+    }),
+  });
+  return handleJson<ProviderModelsResponse>(resp);
 }

@@ -10,25 +10,52 @@ export interface DesktopRuntimeInfo {
   version: string;
 }
 
+export interface SidecarStatus {
+  state: 'running' | 'external' | 'starting' | 'exited' | 'not_bundled' | 'error' | string;
+  base_url: string;
+  port: number;
+  binary_path: string | null;
+  log_path: string | null;
+  last_error: string | null;
+  recent_logs: string[];
+}
+
 export interface LocalTranscriptFile {
   filename: string;
   content: string;
 }
 
 const API_URL_STORAGE_KEY = 'cadence_api_base_url';
+let detectedSidecarBaseUrl: string | null = null;
 
 export function isTauriDesktop(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export function hasCustomApiBaseUrl(): boolean {
+  try {
+    const saved = localStorage.getItem(API_URL_STORAGE_KEY);
+    return Boolean(saved && saved.trim());
+  } catch {
+    return false;
+  }
+}
+
+export function setDetectedSidecarBaseUrl(url: string | null): void {
+  detectedSidecarBaseUrl = url ? url.trim().replace(/\/+$/, '') : null;
+}
+
 export function getApiBaseUrl(): string {
   try {
     const saved = localStorage.getItem(API_URL_STORAGE_KEY);
-    if (saved !== null) {
-      return saved.replace(/\/+$/, '');
+    if (saved !== null && saved.trim()) {
+      return saved.trim().replace(/\/+$/, '');
     }
   } catch {
     // Ignore storage access errors
+  }
+  if (detectedSidecarBaseUrl) {
+    return detectedSidecarBaseUrl;
   }
   return isTauriDesktop() ? 'http://127.0.0.1:8000' : '';
 }
@@ -65,6 +92,34 @@ export async function getRuntimeInfo(): Promise<DesktopRuntimeInfo> {
       arch: 'native',
       version: '0.1.0',
     };
+  }
+}
+
+export async function getSidecarStatus(): Promise<SidecarStatus | null> {
+  if (!isTauriDesktop()) {
+    return null;
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<SidecarStatus>('get_sidecar_status');
+  } catch {
+    return null;
+  }
+}
+
+export async function restartSidecar(): Promise<SidecarStatus | null> {
+  if (!isTauriDesktop()) {
+    return null;
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const status = await invoke<SidecarStatus>('restart_sidecar');
+    if (status?.base_url && !hasCustomApiBaseUrl()) {
+      setDetectedSidecarBaseUrl(status.base_url);
+    }
+    return status;
+  } catch {
+    return null;
   }
 }
 

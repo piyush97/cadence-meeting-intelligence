@@ -176,3 +176,108 @@ export interface MetricsInfo {
   guardrail_blocks: number;
   avg_citations_per_answer: number;
 }
+
+export type ProviderProtocol = 'local' | 'openai' | 'anthropic' | 'gemini';
+export type EmbeddingMode = 'local' | 'same_as_chat' | 'openai' | 'gemini';
+export type TranscriptionMode = 'none' | 'same_as_chat' | 'openai' | 'gemini';
+
+export interface ProviderPresetInfo {
+  id: string;
+  label: string;
+  protocol: ProviderProtocol;
+  default_base_url: string;
+  default_model: string;
+  supports_protocol_switch: boolean;
+  supports_embeddings: boolean;
+  supports_transcription: boolean;
+  requires_api_key: boolean;
+  notes: string;
+}
+
+export interface ChatProviderSettingsOut {
+  preset: string;
+  protocol: ProviderProtocol;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_preview: string;
+}
+
+export interface EmbeddingProviderSettingsOut {
+  mode: EmbeddingMode;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_preview: string;
+  effective_provider: string;
+  effective_model: string;
+}
+
+export interface TranscriptionProviderSettingsOut {
+  mode: TranscriptionMode;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_preview: string;
+  effective_provider: string | null;
+  effective_model: string | null;
+}
+
+export interface ProviderSettingsOut {
+  chat: ChatProviderSettingsOut;
+  embeddings: EmbeddingProviderSettingsOut;
+  transcription: TranscriptionProviderSettingsOut;
+  presets: ProviderPresetInfo[];
+}
+
+export interface ChatProviderUpdatePayload {
+  preset: string;
+  protocol: ProviderProtocol;
+  base_url: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  model: string;
+}
+
+export interface EmbeddingProviderUpdatePayload {
+  mode: EmbeddingMode;
+  base_url: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  model: string;
+}
+
+export interface TranscriptionProviderUpdatePayload {
+  mode: TranscriptionMode;
+  base_url: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  model: string;
+}
+
+export interface ProviderSettingsUpdatePayload {
+  chat?: ChatProviderUpdatePayload;
+  embeddings?: EmbeddingProviderUpdatePayload;
+  transcription?: TranscriptionProviderUpdatePayload;
+}
+
+export interface ProviderSettingsSaveResponse {
+  settings: ProviderSettingsOut;
+  reembedded_chunks: number;
+  warning: string | null;
+}
+
+export interface ProviderTestResponse {
+  ok: boolean;
+  target: string;
+  latency_ms: number;
+  provider: string;
+  model: string;
+  message: string;
+}
+
+export interface ProviderModelsResponse {
+  ok: boolean;
+  models: string[];
+  error: string | null;
+}
