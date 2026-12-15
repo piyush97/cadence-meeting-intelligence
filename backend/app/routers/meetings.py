@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.db import get_connection
-from app.deps import ProvidersDep, SettingsDep
+from app.deps import ProviderConfigDep, ProvidersDep, SettingsDep
 from app.ingestion.transcriber import TranscriptionConfigError, transcribe_audio_bytes
 from app.schemas import (
     ActionItemOut,
@@ -124,6 +124,7 @@ async def api_ingest_meeting_json(
 async def api_upload_audio(
     settings: SettingsDep,
     providers: ProvidersDep,
+    provider_config: ProviderConfigDep,
     file: Annotated[UploadFile, File()],
     title: Annotated[str | None, Form()] = None,
     meeting_date: Annotated[str | None, Form()] = None,
@@ -134,7 +135,12 @@ async def api_upload_audio(
         raise HTTPException(status_code=422, detail="Uploaded audio file is empty.")
 
     try:
-        transcript_text = await transcribe_audio_bytes(audio_bytes, filename, settings)
+        transcript_text = await transcribe_audio_bytes(
+            audio_bytes,
+            filename,
+            settings,
+            provider_config=provider_config,
+        )
     except TranscriptionConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:

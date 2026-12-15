@@ -13,49 +13,68 @@ import httpx
 from app.config import Settings
 from app.ingestion.parser import format_timestamp
 from app.logging_utils import get_logger
+from app.providers.openai_compat import normalize_openai_base_url
+from app.services.provider_config import (
+    RuntimeProviderConfig,
+    derive_config_from_settings,
+    resolve_effective_transcription,
+)
 
 logger = get_logger("transcriber")
 
-SUPPORTED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".webm", ".ogg", ".flac"}
+AUDIO_MIME_TYPES: dict[str, str] = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".webm": "audio/webm",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+}
+SUPPORTED_AUDIO_EXTENSIONS = set(AUDIO_MIME_TYPES.keys())
 
 
 class TranscriptionConfigError(RuntimeError):
     """Raised when no audio transcription provider key is configured."""
 
 
-def _normalize_audio_with_ffmpeg(src_path: Path, dst_path: Path) -> None:
-    """Convert uploaded audio to mono 16kHz MP3 using ffmpeg when available."""
+def _normalize_audio_with_ffmpeg(
+    src_path: Path, tmp_dir: Path, ext: str
+) -> tuple[bytes, str, str]:
+    """Convert uploaded audio to mono 16kHz MP3 using ffmpeg when available; else keep original MIME."""
     ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        shutil.copyfile(src_path, dst_path)
-        return
-
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-i",
-        str(src_path),
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-b:a",
-        "64k",
-        str(dst_path),
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    if proc.returncode != 0:
+    if ffmpeg_bin:
+        dst_path = tmp_dir / "normalized.mp3"
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(src_path),
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-b:a",
+            "64k",
+            str(dst_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if proc.returncode == 0 and dst_path.is_file() and dst_path.stat().st_size > 0:
+            return dst_path.read_bytes(), "audio.mp3", "audio/mpeg"
         logger.warning(
             "ffmpeg normalization failed; forwarding raw uploaded audio",
             extra={"extra_data": {"stderr": proc.stderr[:300]}},
         )
-        shutil.copyfile(src_path, dst_path)
+
+    mime = AUDIO_MIME_TYPES.get(ext, "audio/wav")
+    return src_path.read_bytes(), f"recording{ext}", mime
 
 
 async def transcribe_audio_bytes(
     audio_bytes: bytes,
     filename: str,
     settings: Settings,
+    provider_config: RuntimeProviderConfig | None = None,
 ) -> str:
     """Transcribe an audio file into `[MM:SS] Speaker: text` transcript lines."""
     ext = Path(filename).suffix.lower() or ".wav"
@@ -64,30 +83,54 @@ async def transcribe_audio_bytes(
             f"Unsupported audio format '{ext}'. Supported: {', '.join(sorted(SUPPORTED_AUDIO_EXTENSIONS))}"
         )
 
-    if not settings.openai_api_key and not settings.gemini_api_key:
+    resolved = provider_config or derive_config_from_settings(settings)
+    tr_proto, tr_base_url, tr_api_key, tr_model = resolve_effective_transcription(resolved)
+    if not tr_proto:
         raise TranscriptionConfigError(
-            "Audio transcription requires OPENAI_API_KEY (Whisper) or GEMINI_API_KEY to be set."
+            "Audio transcription requires an OpenAI-compatible (Whisper) or Gemini key in "
+            "Settings -> AI Connections (or OPENAI_API_KEY / GEMINI_API_KEY in .env)."
         )
 
     with tempfile.TemporaryDirectory(prefix="cadence_audio_") as tmpdir:
         tmp = Path(tmpdir)
         raw_path = tmp / f"input{ext}"
-        norm_path = tmp / "normalized.mp3"
         raw_path.write_bytes(audio_bytes)
-        _normalize_audio_with_ffmpeg(raw_path, norm_path)
-        upload_bytes = norm_path.read_bytes()
+        upload_bytes, upload_name, upload_mime = _normalize_audio_with_ffmpeg(raw_path, tmp, ext)
 
-    if settings.openai_api_key:
-        return await _transcribe_openai(upload_bytes, "audio.mp3", settings)
-    return await _transcribe_gemini(upload_bytes, "audio/mp3", settings)
+    if tr_proto == "openai":
+        return await _transcribe_openai(
+            upload_bytes,
+            upload_name,
+            upload_mime,
+            base_url=tr_base_url,
+            api_key=tr_api_key,
+            model=tr_model,
+        )
+    return await _transcribe_gemini(
+        upload_bytes,
+        upload_mime,
+        base_url=tr_base_url,
+        api_key=tr_api_key,
+        model=tr_model,
+    )
 
 
-async def _transcribe_openai(audio_bytes: bytes, filename: str, settings: Settings) -> str:
-    url = f"{settings.openai_base_url.rstrip('/')}/audio/transcriptions"
-    headers = {"Authorization": f"Bearer {settings.openai_api_key}"}
-    files = {"file": (filename, audio_bytes, "audio/mpeg")}
+async def _transcribe_openai(
+    audio_bytes: bytes,
+    filename: str,
+    mime_type: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+) -> str:
+    url = f"{normalize_openai_base_url(base_url)}/audio/transcriptions"
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    files = {"file": (filename, audio_bytes, mime_type)}
     data = {
-        "model": settings.openai_transcribe_model,
+        "model": model or "whisper-1",
         "response_format": "verbose_json",
     }
     async with httpx.AsyncClient(timeout=120.0) as client:
@@ -109,11 +152,18 @@ async def _transcribe_openai(audio_bytes: bytes, filename: str, settings: Settin
     return "\n".join(lines)
 
 
-async def _transcribe_gemini(audio_bytes: bytes, mime_type: str, settings: Settings) -> str:
+async def _transcribe_gemini(
+    audio_bytes: bytes,
+    mime_type: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+) -> str:
     b64 = base64.b64encode(audio_bytes).decode("ascii")
     url = (
-        f"{settings.google_gemini_base_url.rstrip('/')}/v1beta/models/"
-        f"{settings.gemini_chat_model}:generateContent"
+        f"{base_url.rstrip('/')}/v1beta/models/"
+        f"{model or 'gemini-2.5-flash'}:generateContent"
     )
     payload = {
         "contents": [
@@ -135,7 +185,7 @@ async def _transcribe_gemini(audio_bytes: bytes, mime_type: str, settings: Setti
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.post(
             url,
-            params={"key": settings.gemini_api_key},
+            params={"key": api_key},
             headers={"Content-Type": "application/json"},
             json=payload,
         )
