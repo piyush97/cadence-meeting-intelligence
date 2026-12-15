@@ -28,7 +28,15 @@ Main 3-pane workspace:
 
 Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you configure OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically and falls back cleanly to local mode if a remote endpoint is unreachable.
 
-First, clone the repository:
+### Standalone desktop installers (Windows, macOS, Linux)
+
+Download the pre-built executable for your OS from [GitHub Releases](https://github.com/piyush97/cadence-meeting-intelligence/releases). Each installer bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or terminal needed:
+
+- **Windows:** `.exe` (NSIS setup) or `.msi`
+- **macOS:** `.dmg` disk image
+- **Linux:** `.AppImage` portable executable or `.deb` package
+
+To run from source instead, clone the repository:
 
 ```bash
 git clone https://github.com/piyush97/cadence-meeting-intelligence.git
@@ -82,13 +90,12 @@ npm install
 npm run tauri:dev
 ```
 
-To build a release installer for your current OS (`.AppImage`/`.deb` on Linux, `.dmg` on macOS, `.msi`/`.exe` on Windows):
+To build a self-contained installer with the bundled backend sidecar for your current OS (`.AppImage`/`.deb` on Linux, `.dmg` on macOS, `.msi`/`.exe` on Windows):
 
 ```bash
-cd frontend && npm run tauri:build
+python3 scripts/build-sidecar.py
+cd frontend && npm run tauri:build -- --config src-tauri/tauri.release.conf.json
 ```
-
-*(Packaging a self-contained single-click executable that bundles the backend as a Tauri sidecar and publishes GitHub Release binaries is planned right after initial open-source publication.)*
 
 ### Configuring AI providers (`.env`)
 
