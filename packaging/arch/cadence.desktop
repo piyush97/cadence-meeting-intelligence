@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cadence
+GenericName=Meeting Intelligence
+Comment=Cross-platform Meeting Intelligence System with grounded RAG citations
+Exec=/usr/bin/cadence-desktop
+Icon=cadence
+Terminal=false
+Categories=Office;Utility;
+StartupWMClass=cadence-desktop

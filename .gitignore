@@ -32,3 +32,8 @@ backend/*.spec
 *.log
 .DS_Store
 Thumbs.db
+
+# Arch Linux packaging artifacts
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.pkg.tar.*
