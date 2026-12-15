@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Monitor, Moon, Server, Sun, X } from 'lucide-react';
+import { Monitor, Moon, Sun, X } from 'lucide-react';
 import { fetchMetrics } from '../lib/api';
 import {
   getApiBaseUrl,
@@ -62,37 +62,38 @@ export function SettingsModal({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      aria-labelledby="settings-dialog-title"
-      className="p-0"
-    >
+    <dialog ref={dialogRef} closedby="any" aria-labelledby="settings-dialog-title">
       <div className="flex flex-col">
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          className="px-6 py-5 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: 'var(--border-soft)' }}
         >
-          <h1 id="settings-dialog-title" className="text-base font-semibold m-0">
-            Workspace settings &amp; system status
+          <h1 id="settings-dialog-title" className="text-[20px] font-semibold m-0 font-display-tight">
+            Settings
           </h1>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
             aria-label="Close settings dialog"
-            className="p-1.5 rounded-lg border hover:opacity-80"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center press-scale"
+            style={{
+              backgroundColor: 'var(--bg-parchment)',
+              color: 'var(--ink-primary)',
+            }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold m-0" style={{ color: 'var(--ink-secondary)' }}>
+        <div className="p-6 space-y-6">
+          <section className="space-y-2.5">
+            <h2 className="text-[12px] font-semibold m-0" style={{ color: 'var(--ink-muted)' }}>
               Appearance
             </h2>
-            <div className="grid grid-cols-3 gap-2">
+            <div
+              className="grid grid-cols-3 gap-1 p-1 rounded-full"
+              style={{ backgroundColor: 'var(--bg-parchment)' }}
+            >
               {(
                 [
                   { id: 'system', label: `System (${sysLabel})`, Icon: Monitor },
@@ -107,11 +108,11 @@ export function SettingsModal({
                     type="button"
                     autoFocus={active}
                     onClick={() => handleSelectScheme(id)}
-                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-xs font-medium"
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-[13px] press-scale"
                     style={{
-                      borderColor: active ? 'var(--accent-cobalt)' : 'var(--border-subtle)',
-                      backgroundColor: active ? 'var(--accent-cobalt-soft)' : 'var(--bg-canvas)',
-                      color: active ? 'var(--accent-cobalt)' : 'var(--ink-primary)',
+                      fontWeight: active ? 600 : 400,
+                      backgroundColor: active ? 'var(--bg-canvas)' : 'transparent',
+                      color: active ? 'var(--accent-blue)' : 'var(--ink-secondary)',
                     }}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -122,38 +123,42 @@ export function SettingsModal({
             </div>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-xs font-semibold m-0 flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
-              <Server className="w-3.5 h-3.5" />
-              Active RAG engine &amp; telemetry
+          <section className="space-y-2.5">
+            <h2 className="text-[12px] font-semibold m-0" style={{ color: 'var(--ink-muted)' }}>
+              Engine &amp; telemetry
             </h2>
             <div
-              className="rounded-lg border p-3.5 grid grid-cols-2 gap-3 text-xs"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-canvas)',
-              }}
+              className="rounded-[18px] p-4 grid grid-cols-2 gap-3.5 text-[13px]"
+              style={{ backgroundColor: 'var(--bg-parchment)' }}
             >
               <div>
-                <div style={{ color: 'var(--ink-muted)' }}>LLM provider</div>
-                <div className="font-mono-tabular font-semibold mt-0.5">
+                <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                  LLM
+                </div>
+                <div className="font-mono-tabular font-semibold mt-0.5 truncate">
                   {health ? `${health.llm_provider} / ${health.llm_model}` : 'Offline'}
                 </div>
               </div>
               <div>
-                <div style={{ color: 'var(--ink-muted)' }}>Embedding model</div>
-                <div className="font-mono-tabular font-semibold mt-0.5">
+                <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                  Embeddings
+                </div>
+                <div className="font-mono-tabular font-semibold mt-0.5 truncate">
                   {health ? `${health.embedding_provider} / ${health.embedding_model}` : '—'}
                 </div>
               </div>
               <div>
-                <div style={{ color: 'var(--ink-muted)' }}>Indexed corpus</div>
+                <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                  Indexed corpus
+                </div>
                 <div className="font-mono-tabular font-semibold mt-0.5">
                   {health ? `${health.meetings_count} meetings · ${health.chunks_count} chunks` : '—'}
                 </div>
               </div>
               <div>
-                <div style={{ color: 'var(--ink-muted)' }}>Shell runtime</div>
+                <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                  Runtime
+                </div>
                 <div className="font-mono-tabular font-semibold mt-0.5">
                   {runtime.platform} ({runtime.os}/{runtime.arch})
                 </div>
@@ -161,13 +166,17 @@ export function SettingsModal({
               {metrics && (
                 <>
                   <div>
-                    <div style={{ color: 'var(--ink-muted)' }}>Query latency (avg / p95)</div>
+                    <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                      Latency (avg / p95)
+                    </div>
                     <div className="font-mono-tabular font-semibold mt-0.5">
                       {metrics.avg_latency_ms} ms / {metrics.p95_latency_ms} ms
                     </div>
                   </div>
                   <div>
-                    <div style={{ color: 'var(--ink-muted)' }}>Queries / Guardrail blocks</div>
+                    <div className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                      Queries / Blocked
+                    </div>
                     <div className="font-mono-tabular font-semibold mt-0.5">
                       {metrics.total_queries} total · {metrics.guardrail_blocks} blocked
                     </div>
@@ -180,10 +189,10 @@ export function SettingsModal({
           <section className="space-y-2">
             <label
               htmlFor="backend-url-input"
-              className="block text-xs font-semibold"
-              style={{ color: 'var(--ink-secondary)' }}
+              className="block text-[12px] font-semibold"
+              style={{ color: 'var(--ink-muted)' }}
             >
-              Backend API base URL {isTauriDesktop() ? '(Desktop mode)' : '(optional override)'}
+              Backend API base URL {isTauriDesktop() ? '(Desktop)' : '(optional)'}
             </label>
             <div className="flex gap-2">
               <input
@@ -192,20 +201,20 @@ export function SettingsModal({
                 value={apiUrl}
                 onChange={(e) => setApiUrl(e.target.value)}
                 placeholder={isTauriDesktop() ? 'http://127.0.0.1:8000' : 'Same-origin /api proxy'}
-                className="flex-1 px-3 py-2 rounded-lg border text-xs font-mono-tabular"
+                className="flex-1 px-4 py-2 rounded-full border text-[13px] font-mono-tabular outline-none"
                 style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-parchment)',
                   color: 'var(--ink-primary)',
                 }}
               />
               <button
                 type="button"
                 onClick={handleSaveUrl}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white"
-                style={{ backgroundColor: 'var(--accent-cobalt)' }}
+                className="px-4 py-2 rounded-full text-[13px] font-semibold text-white press-scale"
+                style={{ backgroundColor: 'var(--accent-blue)' }}
               >
-                Save &amp; reconnect
+                Save
               </button>
             </div>
           </section>

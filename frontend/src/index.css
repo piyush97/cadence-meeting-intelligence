@@ -2,24 +2,33 @@
 
 :root {
   color-scheme: light dark;
-  --bg-canvas: light-dark(#f6f8fb, #0f141c);
-  --bg-surface: light-dark(#ffffff, #161c26);
-  --bg-subtle: light-dark(#edf1f7, #1e2634);
-  --bg-elevated: light-dark(#ffffff, #1b2230);
-  --ink-primary: light-dark(#101828, #f1f5f9);
-  --ink-secondary: light-dark(#475467, #94a3b8);
-  --ink-muted: light-dark(#667085, #64748b);
-  --border-subtle: light-dark(#e2e8f0, #273244);
-  --border-strong: light-dark(#cbd5e1, #36455d);
-  --accent-cobalt: light-dark(#1d4ed8, #60a5fa);
-  --accent-cobalt-soft: light-dark(#eff6ff, #172554);
-  --accent-teal: light-dark(#0f766e, #2dd4bf);
-  --accent-teal-soft: light-dark(#f0fdfa, #042f2e);
-  --accent-amber: light-dark(#b45309, #fbbf24);
-  --accent-amber-soft: light-dark(#fffbeb, #451a03);
-  --accent-rose: light-dark(#be123c, #fb7185);
-  --accent-rose-soft: light-dark(#fff1f2, #4c0519);
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* DESIGN.md surface ladder */
+  --bg-canvas: light-dark(#ffffff, #000000);
+  --bg-parchment: light-dark(#f5f5f7, #272729);
+  --bg-pearl: light-dark(#fafafc, #2a2a2c);
+  --bg-tile-deep: light-dark(#f5f5f7, #252527);
+  --bg-frosted: light-dark(rgba(245, 245, 247, 0.82), rgba(39, 39, 41, 0.82));
+  --bg-frosted-canvas: light-dark(rgba(255, 255, 255, 0.86), rgba(0, 0, 0, 0.86));
+
+  /* DESIGN.md ink ladder */
+  --ink-primary: light-dark(#1d1d1f, #ffffff);
+  --ink-secondary: light-dark(#333333, #cccccc);
+  --ink-muted: light-dark(#7a7a7a, #8e8e93);
+
+  /* DESIGN.md hairlines & soft dividers */
+  --border-hairline: light-dark(#e0e0e0, #38383a);
+  --border-soft: light-dark(#f0f0f0, #2c2c2e);
+
+  /* Single interactive accent — Action Blue */
+  --accent-blue: light-dark(#0066cc, #2997ff);
+  --accent-focus: #0071e3;
+  --accent-blue-soft: light-dark(rgba(0, 102, 204, 0.09), rgba(41, 151, 255, 0.16));
+  --accent-danger: light-dark(#c92a2a, #ff6b6b);
+  --accent-danger-soft: light-dark(rgba(201, 42, 42, 0.08), rgba(255, 107, 107, 0.14));
+
+  --font-sans: 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif;
+  --font-display: 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -43,7 +52,26 @@ body,
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
+  font-feature-settings: "ss03";
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--accent-blue);
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  color: var(--ink-primary);
+}
+
+/* Subtle native scrollbars aligned with parchment/canvas surfaces */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hairline) transparent;
+}
+
+.font-display-tight {
+  font-family: var(--font-display);
+  letter-spacing: -0.022em;
 }
 
 .font-mono-tabular {
@@ -51,55 +79,94 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.frosted-bar {
+  background-color: var(--bg-frosted);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.frosted-canvas {
+  background-color: var(--bg-frosted-canvas);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.press-scale {
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.press-scale:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
 :focus-visible {
-  outline: 2px solid var(--accent-cobalt);
+  outline: 2px solid var(--accent-focus);
   outline-offset: 2px;
 }
 
-/* Native <dialog> modal scroll containment & backdrop styling */
+/* Native <dialog> modal scroll containment & Apple rounded.lg geometry (no shadow) */
 dialog:modal {
   overscroll-behavior: contain;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  background-color: var(--bg-canvas);
   color: var(--ink-primary);
   padding: 0;
-  max-width: min(640px, calc(100vw - 2rem));
+  max-width: min(600px, calc(100vw - 2rem));
   width: 100%;
   margin: auto;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
 }
 
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(15, 23, 42, 0.48);
-  backdrop-filter: blur(3px);
+  background-color: rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(6px);
 }
 
-@keyframes citePulse {
+@keyframes citeWash {
   0% {
-    background-color: var(--accent-cobalt-soft);
-    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+    background-color: var(--accent-blue-soft);
   }
   70% {
-    background-color: var(--accent-cobalt-soft);
-    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+    background-color: var(--accent-blue-soft);
   }
   100% {
-    background-color: transparent;
-    box-shadow: inset 3px 0 0 var(--accent-cobalt);
+    background-color: color-mix(in srgb, var(--accent-blue) 5%, transparent);
   }
 }
 
 .utterance-cited {
-  background-color: var(--accent-cobalt-soft);
-  box-shadow: inset 3px 0 0 var(--accent-cobalt);
-  animation: citePulse 2.4s ease-out;
+  background-color: color-mix(in srgb, var(--accent-blue) 5%, transparent);
+  border-radius: 12px;
+  animation: citeWash 2.2s ease-out;
+}
+
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.skeleton-line {
+  background-color: var(--bg-parchment);
+  border-radius: 9999px;
+  animation: skeletonPulse 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .utterance-cited {
+  .press-scale {
+    transition: none;
+  }
+  .press-scale:active:not(:disabled) {
+    transform: none;
+  }
+  .utterance-cited,
+  .skeleton-line {
     animation: none;
   }
 }
