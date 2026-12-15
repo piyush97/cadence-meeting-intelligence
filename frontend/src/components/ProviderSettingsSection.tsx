@@ -460,7 +460,9 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                     checked={protocol === opt.id}
                     onChange={() => {
                       setProtocol(opt.id);
-                      if (preset === 'cliproxyapi' && opt.id === 'anthropic' && chatBaseUrl.endsWith('/v1')) {
+                      if (preset.startsWith('custom')) {
+                        setPreset(opt.id === 'anthropic' ? 'custom_anthropic' : 'custom_openai');
+                      } else if (preset === 'cliproxyapi' && opt.id === 'anthropic' && chatBaseUrl.endsWith('/v1')) {
                         setChatBaseUrl(chatBaseUrl.slice(0, -3));
                       } else if (preset === 'cliproxyapi' && opt.id === 'openai' && !chatBaseUrl.endsWith('/v1')) {
                         setChatBaseUrl(`${chatBaseUrl.replace(/\/+$/, '')}/v1`);
