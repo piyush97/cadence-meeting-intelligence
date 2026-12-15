@@ -12,9 +12,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, get_settings
 from app.db import get_connection, init_db
 from app.logging_utils import get_logger, request_id_var
-from app.providers.factory import build_providers
+from app.providers.factory import build_providers_from_config
 from app.routers import chat, meetings, observability
+from app.routers import settings as settings_router
 from app.services.meetings import seed_sample_meetings_if_empty, sync_chunk_embeddings_if_needed
+from app.services.provider_config import load_provider_config
 
 logger = get_logger("main")
 
@@ -26,9 +28,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = resolved_settings
-        app.state.providers = build_providers(resolved_settings)
         init_db(resolved_settings.db_path)
         with get_connection(resolved_settings.db_path) as conn:
+            provider_config = load_provider_config(conn, resolved_settings)
+            app.state.provider_config = provider_config
+            app.state.providers = build_providers_from_config(provider_config)
             seeded = await seed_sample_meetings_if_empty(
                 conn,
                 settings=resolved_settings,
@@ -93,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(observability.router)
     app.include_router(meetings.router)
     app.include_router(chat.router)
+    app.include_router(settings_router.router)
     return app
 
 

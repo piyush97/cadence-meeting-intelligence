@@ -1,4 +1,4 @@
-"""Provider factory with graceful fallback and dimension-safe embedding routing."""
+"""Provider factory with graceful fallback, runtime hot-swap, and secret redaction."""
 
 from __future__ import annotations
 
@@ -9,18 +9,41 @@ import numpy as np
 
 from app.config import Settings
 from app.logging_utils import get_logger
+from app.providers.anthropic_compat import AnthropicCompatLLMProvider
 from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
 from app.providers.gemini import GeminiEmbeddingProvider, GeminiLLMProvider
 from app.providers.local_hash import LocalExtractiveLLMProvider, LocalHashEmbeddingProvider
 from app.providers.openai_compat import OpenAICompatEmbeddingProvider, OpenAICompatLLMProvider
+from app.services.provider_config import (
+    RuntimeProviderConfig,
+    derive_config_from_settings,
+    resolve_effective_embeddings,
+    resolve_effective_transcription,
+)
 
 logger = get_logger("providers")
 
 _SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s'\"]+", re.IGNORECASE)
+_BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{6,}", re.IGNORECASE)
+_SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9._\-]{6,}\b")
+_AIZA_TOKEN_RE = re.compile(r"\bAIza[0-9A-Za-z_\-]{10,}\b")
+
+
+def redact_secret_text(text: str, extra_secrets: tuple[str, ...] = ()) -> str:
+    """Redact API keys, bearer tokens, and query-string secrets from logs/messages."""
+    out = _SECRET_QUERY_RE.sub(r"\1[REDACTED]", text)
+    out = _BEARER_RE.sub(r"\1[REDACTED]", out)
+    out = _SK_TOKEN_RE.sub("[REDACTED]", out)
+    out = _AIZA_TOKEN_RE.sub("[REDACTED]", out)
+    for secret in extra_secrets:
+        s = (secret or "").strip()
+        if len(s) >= 4 and s in out:
+            out = out.replace(s, "[REDACTED]")
+    return out
 
 
 def _redact_error(exc: Exception) -> str:
-    return _SECRET_QUERY_RE.sub(r"\1[REDACTED]", str(exc))
+    return redact_secret_text(str(exc))
 
 
 class ResilientLLMProvider(LLMProvider):
@@ -90,128 +113,103 @@ class ProviderBundle:
     transcription_provider: str | None
 
 
-def _pick_mode(settings: Settings) -> str:
-    mode = settings.cadence_provider
-    if mode != "auto":
-        return mode
-    if settings.openai_api_key:
-        return "openai"
-    if settings.gemini_api_key:
-        return "gemini"
-    if settings.ninerouter_key and settings.ninerouter_url:
-        return "ninerouter"
-    return "local"
+def _is_local_url(url: str) -> bool:
+    low = url.lower()
+    return "127.0.0.1" in low or "localhost" in low or "0.0.0.0" in low
 
 
-def build_providers(settings: Settings) -> ProviderBundle:
-    """Construct LLM & Embedding providers from Settings with safe local fallback."""
-    mode = _pick_mode(settings)
+def build_direct_chat_provider(config: RuntimeProviderConfig) -> LLMProvider:
+    """Build the raw configured chat LLM provider without local fallback."""
+    chat = config.chat
+    local_llm = LocalExtractiveLLMProvider()
+    if chat.protocol == "local":
+        return local_llm
+
+    provider_label = chat.preset or chat.protocol
+    allow_keyless = chat.preset in {
+        "ollama",
+        "cliproxyapi",
+        "custom_openai",
+        "custom_anthropic",
+    } or _is_local_url(chat.base_url)
+
+    if chat.protocol == "openai" and chat.base_url and (chat.api_key or allow_keyless):
+        return OpenAICompatLLMProvider(
+            provider_name=provider_label,
+            base_url=chat.base_url,
+            api_key=chat.api_key or ("ollama" if chat.preset == "ollama" else ""),
+            model_name=chat.model or "gpt-4o-mini",
+        )
+
+    if chat.protocol == "anthropic" and chat.base_url and (chat.api_key or allow_keyless):
+        return AnthropicCompatLLMProvider(
+            provider_name=provider_label,
+            base_url=chat.base_url,
+            api_key=chat.api_key,
+            model_name=chat.model or "claude-sonnet-4-20250514",
+        )
+
+    if chat.protocol == "gemini" and chat.api_key:
+        return GeminiLLMProvider(
+            api_key=chat.api_key,
+            base_url=chat.base_url or "https://generativelanguage.googleapis.com",
+            model_name=chat.model or "gemini-2.5-flash",
+        )
+
+    return local_llm
+
+
+def build_direct_embedding_provider(config: RuntimeProviderConfig) -> EmbeddingProvider:
+    """Build the raw configured embedding provider without local fallback."""
+    local_emb = LocalHashEmbeddingProvider()
+    proto, base_url, api_key, model = resolve_effective_embeddings(config)
+
+    if proto == "openai" and base_url and (api_key or _is_local_url(base_url)):
+        return OpenAICompatEmbeddingProvider(
+            provider_name=config.chat.preset if config.embeddings.mode == "same_as_chat" else "openai",
+            base_url=base_url,
+            api_key=api_key,
+            model_name=model,
+        )
+    if proto == "gemini" and api_key:
+        return GeminiEmbeddingProvider(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model,
+        )
+    return local_emb
+
+
+def build_providers_from_config(config: RuntimeProviderConfig) -> ProviderBundle:
+    """Construct resilient LLM & Embedding providers from RuntimeProviderConfig."""
     local_llm = LocalExtractiveLLMProvider()
     local_emb = LocalHashEmbeddingProvider()
 
-    transcription_provider: str | None = None
-    if settings.openai_api_key:
-        transcription_provider = "openai"
-    elif settings.gemini_api_key:
-        transcription_provider = "gemini"
+    direct_llm = build_direct_chat_provider(config)
+    llm: LLMProvider = (
+        direct_llm
+        if direct_llm.provider_name == "local"
+        else ResilientLLMProvider(direct_llm, local_llm)
+    )
 
-    if mode == "openai" and settings.openai_api_key:
-        return ProviderBundle(
-            llm=ResilientLLMProvider(
-                OpenAICompatLLMProvider(
-                    provider_name="openai",
-                    base_url=settings.openai_base_url,
-                    api_key=settings.openai_api_key,
-                    model_name=settings.openai_chat_model,
-                ),
-                local_llm,
-            ),
-            embeddings=ResilientEmbeddingProvider(
-                OpenAICompatEmbeddingProvider(
-                    provider_name="openai",
-                    base_url=settings.openai_base_url,
-                    api_key=settings.openai_api_key,
-                    model_name=settings.openai_embed_model,
-                ),
-                local_emb,
-            ),
-            configured_mode="openai",
-            transcription_provider=transcription_provider,
-        )
+    direct_emb = build_direct_embedding_provider(config)
+    embeddings: EmbeddingProvider = (
+        direct_emb
+        if direct_emb.provider_name == "local"
+        else ResilientEmbeddingProvider(direct_emb, local_emb)
+    )
 
-    if mode == "gemini" and settings.gemini_api_key:
-        return ProviderBundle(
-            llm=ResilientLLMProvider(
-                GeminiLLMProvider(
-                    api_key=settings.gemini_api_key,
-                    base_url=settings.google_gemini_base_url,
-                    model_name=settings.gemini_chat_model,
-                ),
-                local_llm,
-            ),
-            embeddings=ResilientEmbeddingProvider(
-                GeminiEmbeddingProvider(
-                    api_key=settings.gemini_api_key,
-                    base_url=settings.google_gemini_base_url,
-                    model_name=settings.gemini_embed_model,
-                ),
-                local_emb,
-            ),
-            configured_mode="gemini",
-            transcription_provider=transcription_provider,
-        )
-
-    if mode == "ninerouter" and settings.ninerouter_key and settings.ninerouter_url:
-        return ProviderBundle(
-            llm=ResilientLLMProvider(
-                OpenAICompatLLMProvider(
-                    provider_name="ninerouter",
-                    base_url=settings.ninerouter_url,
-                    api_key=settings.ninerouter_key,
-                    model_name=settings.ninerouter_chat_model,
-                ),
-                local_llm,
-            ),
-            embeddings=ResilientEmbeddingProvider(
-                OpenAICompatEmbeddingProvider(
-                    provider_name="ninerouter",
-                    base_url=settings.ninerouter_url,
-                    api_key=settings.ninerouter_key,
-                    model_name=settings.ninerouter_embed_model,
-                ),
-                local_emb,
-            ),
-            configured_mode="ninerouter",
-            transcription_provider=transcription_provider,
-        )
-
-    if mode == "ollama":
-        return ProviderBundle(
-            llm=ResilientLLMProvider(
-                OpenAICompatLLMProvider(
-                    provider_name="ollama",
-                    base_url=settings.ollama_base_url,
-                    api_key="ollama",
-                    model_name=settings.ollama_chat_model,
-                ),
-                local_llm,
-            ),
-            embeddings=ResilientEmbeddingProvider(
-                OpenAICompatEmbeddingProvider(
-                    provider_name="ollama",
-                    base_url=settings.ollama_base_url,
-                    api_key="ollama",
-                    model_name=settings.ollama_embed_model,
-                ),
-                local_emb,
-            ),
-            configured_mode="ollama",
-            transcription_provider=transcription_provider,
-        )
+    tr_proto, _, _, _ = resolve_effective_transcription(config)
+    configured_mode = "local" if direct_llm.provider_name == "local" else (config.chat.preset or config.chat.protocol)
 
     return ProviderBundle(
-        llm=local_llm,
-        embeddings=local_emb,
-        configured_mode="local",
-        transcription_provider=transcription_provider,
+        llm=llm,
+        embeddings=embeddings,
+        configured_mode=configured_mode,
+        transcription_provider=tr_proto,
     )
+
+
+def build_providers(settings: Settings) -> ProviderBundle:
+    """Construct LLM & Embedding providers from env Settings with safe local fallback."""
+    return build_providers_from_config(derive_config_from_settings(settings))
