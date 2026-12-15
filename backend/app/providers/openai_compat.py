@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
+
 import httpx
 import numpy as np
 
-from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
+from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse, LLMStreamChunk
 
 _OPENAI_SUFFIXES = (
     "/chat/completions",
@@ -35,10 +38,9 @@ def build_openai_headers(base_url: str, api_key: str) -> dict[str, str]:
     return headers
 
 
-def _extract_choice_text(choice: dict) -> str:
-    content = (choice.get("message") or {}).get("content", "")
+def _extract_text_parts(content: object) -> str:
     if isinstance(content, str):
-        return content.strip()
+        return content
     if isinstance(content, list):
         parts: list[str] = []
         for item in content:
@@ -46,8 +48,13 @@ def _extract_choice_text(choice: dict) -> str:
                 parts.append(str(item.get("text") or ""))
             elif isinstance(item, str):
                 parts.append(item)
-        return "".join(parts).strip()
-    return str(content or "").strip()
+        return "".join(parts)
+    return str(content or "")
+
+
+def _extract_choice_text(choice: dict) -> str:
+    content = (choice.get("message") or {}).get("content", "")
+    return _extract_text_parts(content).strip()
 
 
 class OpenAICompatLLMProvider(LLMProvider):
@@ -100,6 +107,71 @@ class OpenAICompatLLMProvider(LLMProvider):
             completion_tokens=int(usage.get("completion_tokens") or 0),
             model=self.model_name,
             provider=self.provider_name,
+        )
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 800,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        headers = build_openai_headers(self.base_url, self.api_key)
+        payload = {
+            "model": self.model_name,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        stream_timeout = httpx.Timeout(connect=15.0, read=max(self.timeout, 90.0), write=30.0, pool=15.0)
+        prompt_tokens = 0
+        completion_tokens = 0
+        accumulated_chars = 0
+
+        async with httpx.AsyncClient(timeout=stream_timeout) as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                headers=headers,
+                json=payload,
+            ) as resp:
+                resp.raise_for_status()
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload_str = line[5:].strip()
+                    if payload_str == "[DONE]":
+                        break
+                    try:
+                        chunk_data = json.loads(payload_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk_data.get("error"), dict):
+                        err_msg = chunk_data["error"].get("message") or "Upstream stream error"
+                        raise ValueError(str(err_msg))
+                    usage = chunk_data.get("usage") or {}
+                    if usage:
+                        prompt_tokens = int(usage.get("prompt_tokens") or prompt_tokens)
+                        completion_tokens = int(usage.get("completion_tokens") or completion_tokens)
+                    choices = chunk_data.get("choices") or []
+                    if not choices:
+                        continue
+                    delta_obj = choices[0].get("delta") or {}
+                    delta_text = _extract_text_parts(delta_obj.get("content", ""))
+                    if delta_text:
+                        accumulated_chars += len(delta_text)
+                        yield LLMStreamChunk(delta=delta_text)
+
+        if prompt_tokens == 0:
+            prompt_tokens = max(1, sum(len(m.get("content", "").split()) for m in messages))
+        if completion_tokens == 0 and accumulated_chars > 0:
+            completion_tokens = max(1, accumulated_chars // 4)
+        yield LLMStreamChunk(
+            delta="",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            done=True,
         )
 
 

@@ -326,3 +326,10 @@ class ProviderModelsResponse(BaseModel):
     ok: bool
     models: list[str] = Field(default_factory=list)
     error: str | None = None
+
+
+class SnippetTranscriptionOut(BaseModel):
+    text: str
+    provider: str
+    model: str
+    latency_ms: float

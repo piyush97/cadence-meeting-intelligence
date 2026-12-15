@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -15,6 +16,14 @@ class LLMResponse:
     completion_tokens: int
     model: str
     provider: str
+
+
+@dataclass(slots=True)
+class LLMStreamChunk:
+    delta: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    done: bool = False
 
 
 class LLMProvider(ABC):
@@ -31,6 +40,23 @@ class LLMProvider(ABC):
         max_tokens: int = 800,
     ) -> LLMResponse:
         """Execute a chat completion and return normalized text + token usage."""
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 800,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        """Yield incremental text deltas followed by a final usage chunk."""
+        resp = await self.chat(messages, temperature=temperature, max_tokens=max_tokens)
+        if resp.text:
+            yield LLMStreamChunk(delta=resp.text)
+        yield LLMStreamChunk(
+            delta="",
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            done=True,
+        )
 
 
 class EmbeddingProvider(ABC):
