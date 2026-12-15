@@ -32,6 +32,9 @@
     "shortDescription": "Cross-platform Meeting Intelligence System",
     "longDescription": "Cadence parses meeting transcripts and audio, extracts decisions and action items, and answers cross-meeting questions with clickable timestamp citations and a live RAG trace inspector.",
     "license": "MIT",
+    "macOS": {
+      "infoPlist": "Info.plist"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

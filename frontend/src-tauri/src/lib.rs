@@ -1,6 +1,7 @@
 use serde::Serialize;
-use std::fs;
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -9,8 +10,31 @@ use tauri::Manager;
 
 const MAX_TRANSCRIPT_BYTES: u64 = 5 * 1024 * 1024;
 const ALLOWED_EXTENSIONS: &[&str] = &["txt", "vtt", "srt", "md"];
+const DEFAULT_PORT: u16 = 8000;
 
-struct SidecarState(Mutex<Option<Child>>);
+struct SidecarInner {
+    child: Option<Child>,
+    port: u16,
+    external: bool,
+    binary_path: Option<PathBuf>,
+    log_path: Option<PathBuf>,
+    last_error: Option<String>,
+}
+
+impl Default for SidecarInner {
+    fn default() -> Self {
+        Self {
+            child: None,
+            port: DEFAULT_PORT,
+            external: false,
+            binary_path: None,
+            log_path: None,
+            last_error: None,
+        }
+    }
+}
+
+struct SidecarState(Mutex<SidecarInner>);
 
 #[derive(Serialize)]
 pub struct RuntimeInfo {
@@ -27,6 +51,17 @@ pub struct BackendStatus {
 }
 
 #[derive(Serialize)]
+pub struct SidecarStatus {
+    pub state: String,
+    pub base_url: String,
+    pub port: u16,
+    pub binary_path: Option<String>,
+    pub log_path: Option<String>,
+    pub last_error: Option<String>,
+    pub recent_logs: Vec<String>,
+}
+
+#[derive(Serialize)]
 pub struct LocalTranscriptFile {
     pub filename: String,
     pub content: String,
@@ -38,8 +73,56 @@ fn is_port_open(host_port: &str) -> bool {
         .ok()
         .and_then(|mut iter| iter.next());
     resolved
-        .map(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok())
+        .map(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(350)).is_ok())
         .unwrap_or(false)
+}
+
+fn is_cadence_healthy(host_port: &str) -> bool {
+    let Some(addr) = host_port
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut iter| iter.next())
+    else {
+        return false;
+    };
+
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+
+    let req = format!(
+        "GET /api/health HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+
+    let mut buf = [0u8; 2048];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    if n == 0 {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&buf[..n]);
+    text.contains("200 OK") && text.contains("db_status")
+}
+
+fn pick_available_port() -> u16 {
+    for port in DEFAULT_PORT..=8020 {
+        if !is_port_open(&format!("127.0.0.1:{port}")) {
+            if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+                drop(listener);
+                return port;
+            }
+        }
+    }
+    if let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) {
+        if let Ok(addr) = listener.local_addr() {
+            return addr.port();
+        }
+    }
+    DEFAULT_PORT
 }
 
 fn find_sidecar_binary() -> Option<PathBuf> {
@@ -63,29 +146,87 @@ fn find_sidecar_binary() -> Option<PathBuf> {
     None
 }
 
-fn start_sidecar_if_needed(app: &tauri::AppHandle) -> Option<Child> {
-    if is_port_open("127.0.0.1:8000") {
-        return None;
+fn read_log_tail(path: &Path, max_lines: usize) -> Vec<String> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if lines.len() <= max_lines {
+        lines
+    } else {
+        lines[lines.len() - max_lines..].to_vec()
+    }
+}
+
+fn start_sidecar_if_needed(app: &tauri::AppHandle) -> SidecarInner {
+    if is_cadence_healthy("127.0.0.1:8000") {
+        return SidecarInner {
+            child: None,
+            port: DEFAULT_PORT,
+            external: true,
+            binary_path: find_sidecar_binary(),
+            log_path: None,
+            last_error: None,
+        };
     }
 
-    let bin_path = find_sidecar_binary()?;
+    let Some(bin_path) = find_sidecar_binary() else {
+        return SidecarInner {
+            port: DEFAULT_PORT,
+            last_error: Some(
+                "Bundled backend binary not found next to app executable (expected during `tauri dev`).".to_string(),
+            ),
+            ..SidecarInner::default()
+        };
+    };
+
+    let port = if !is_port_open("127.0.0.1:8000") {
+        DEFAULT_PORT
+    } else {
+        pick_available_port()
+    };
+
     let data_dir = app
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("cadence"));
     let _ = fs::create_dir_all(&data_dir);
     let db_path = data_dir.join("cadence.db");
+    let log_path = data_dir.join("sidecar.log");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&bin_path) {
+            let mut perms = meta.permissions();
+            let mode = perms.mode();
+            if mode & 0o111 == 0 {
+                perms.set_mode(mode | 0o755);
+                let _ = fs::set_permissions(&bin_path, perms);
+            }
+        }
+    }
 
     let mut cmd = Command::new(&bin_path);
     cmd.env("CADENCE_HOST", "127.0.0.1")
-        .env("CADENCE_PORT", "8000")
+        .env("CADENCE_PORT", port.to_string())
         .env("CADENCE_DB_PATH", db_path.to_string_lossy().as_ref())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stdio::null());
 
     if std::env::var("CADENCE_PROVIDER").is_err() {
         cmd.env("CADENCE_PROVIDER", "auto");
+    }
+
+    if let Ok(log_file) = File::create(&log_path) {
+        if let Ok(err_file) = log_file.try_clone() {
+            cmd.stdout(Stdio::from(log_file))
+                .stderr(Stdio::from(err_file));
+        } else {
+            cmd.stdout(Stdio::from(log_file)).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
     }
 
     #[cfg(target_os = "windows")]
@@ -95,7 +236,86 @@ fn start_sidecar_if_needed(app: &tauri::AppHandle) -> Option<Child> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    cmd.spawn().ok()
+    match cmd.spawn() {
+        Ok(child) => SidecarInner {
+            child: Some(child),
+            port,
+            external: false,
+            binary_path: Some(bin_path),
+            log_path: Some(log_path),
+            last_error: None,
+        },
+        Err(err) => SidecarInner {
+            child: None,
+            port,
+            external: false,
+            binary_path: Some(bin_path),
+            log_path: Some(log_path),
+            last_error: Some(format!("Failed to launch local backend: {err}")),
+        },
+    }
+}
+
+fn build_sidecar_status(inner: &mut SidecarInner) -> SidecarStatus {
+    let mut exited_early = false;
+    if let Some(child) = inner.child.as_mut() {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exited_early = true;
+                if inner.last_error.is_none() {
+                    inner.last_error = Some(format!(
+                        "Local backend exited unexpectedly with status: {status}"
+                    ));
+                }
+                inner.child = None;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                if inner.last_error.is_none() {
+                    inner.last_error = Some(format!("Failed checking backend process: {err}"));
+                }
+            }
+        }
+    }
+
+    let host_port = format!("127.0.0.1:{}", inner.port);
+    let state = if is_cadence_healthy(&host_port) {
+        if inner.external {
+            "external"
+        } else {
+            "running"
+        }
+    } else if inner.child.is_some() {
+        "starting"
+    } else if exited_early {
+        "exited"
+    } else if inner.binary_path.is_none() {
+        "not_bundled"
+    } else {
+        "error"
+    };
+
+    let recent_logs = inner
+        .log_path
+        .as_deref()
+        .map(|p| read_log_tail(p, 40))
+        .unwrap_or_default();
+
+    SidecarStatus {
+        state: state.to_string(),
+        base_url: format!("http://{host_port}"),
+        port: inner.port,
+        binary_path: inner
+            .binary_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        log_path: inner
+            .log_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        last_error: inner.last_error.clone(),
+        recent_logs,
+    }
 }
 
 #[tauri::command]
@@ -123,6 +343,43 @@ fn check_backend_health(base_url: String) -> BackendStatus {
     BackendStatus {
         reachable: is_port_open(&host_port),
         host_port,
+    }
+}
+
+#[tauri::command]
+fn get_sidecar_status(state: tauri::State<'_, SidecarState>) -> SidecarStatus {
+    match state.0.lock() {
+        Ok(mut guard) => build_sidecar_status(&mut guard),
+        Err(_) => SidecarStatus {
+            state: "error".to_string(),
+            base_url: "http://127.0.0.1:8000".to_string(),
+            port: DEFAULT_PORT,
+            binary_path: None,
+            log_path: None,
+            last_error: Some("Internal sidecar lock poisoned".to_string()),
+            recent_logs: Vec::new(),
+        },
+    }
+}
+
+#[tauri::command]
+fn restart_sidecar(app: tauri::AppHandle, state: tauri::State<'_, SidecarState>) -> SidecarStatus {
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(mut child) = guard.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        *guard = start_sidecar_if_needed(&app);
+        return build_sidecar_status(&mut guard);
+    }
+    SidecarStatus {
+        state: "error".to_string(),
+        base_url: "http://127.0.0.1:8000".to_string(),
+        port: DEFAULT_PORT,
+        binary_path: None,
+        log_path: None,
+        last_error: Some("Internal sidecar lock poisoned".to_string()),
+        recent_logs: Vec::new(),
     }
 }
 
@@ -161,17 +418,19 @@ fn read_transcript_file(path: String) -> Result<LocalTranscriptFile, String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(SidecarState(Mutex::new(None)))
+        .manage(SidecarState(Mutex::new(SidecarInner::default())))
         .setup(|app| {
-            let child = start_sidecar_if_needed(app.handle());
+            let inner = start_sidecar_if_needed(app.handle());
             if let Ok(mut guard) = app.state::<SidecarState>().0.lock() {
-                *guard = child;
+                *guard = inner;
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
             check_backend_health,
+            get_sidecar_status,
+            restart_sidecar,
             read_transcript_file
         ])
         .build(tauri::generate_context!())
@@ -180,7 +439,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             if let Ok(mut guard) = app_handle.state::<SidecarState>().0.lock() {
-                if let Some(mut child) = guard.take() {
+                if let Some(mut child) = guard.child.take() {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
