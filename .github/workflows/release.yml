@@ -95,18 +95,18 @@ jobs:
               )
 
           if event_name == "workflow_dispatch" and input_targets == "macos-arm64":
-              matrix = [{"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"}]
+              matrix = [{"os": "macos-15", "bundles": "dmg", "python_cmd": "python3"}]
           elif event_name == "workflow_dispatch" and input_targets == "macos-intel":
               matrix = [{"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"}]
           elif event_name == "workflow_dispatch" and input_targets in ("macos-both", "macos-arch"):
               matrix = [
-                  {"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"},
+                  {"os": "macos-15", "bundles": "dmg", "python_cmd": "python3"},
                   {"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"},
               ]
           else:
               matrix = [
                   {"os": "ubuntu-latest", "bundles": "deb,appimage,rpm", "python_cmd": "python3"},
-                  {"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"},
+                  {"os": "macos-15", "bundles": "dmg", "python_cmd": "python3"},
                   {"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"},
                   {"os": "windows-latest", "bundles": "nsis,msi", "python_cmd": "python"},
               ]
