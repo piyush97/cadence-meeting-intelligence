@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AudioWaveform,
+  Mic,
   Moon,
   PanelLeft,
   Plus,
@@ -9,11 +10,11 @@ import {
   Sun,
 } from 'lucide-react';
 import { ChatPanel } from './components/ChatPanel';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SourceSheet, type SheetTab } from './components/SourceSheet';
 import { TraceInspector } from './components/TraceInspector';
-import { UploadModal } from './components/UploadModal';
+import { UploadModal, type IngestTab } from './components/UploadModal';
 import {
   deleteMeeting,
   fetchHealth,
@@ -23,7 +24,14 @@ import {
   patchActionItemStatus,
   sendChatQuery,
 } from './lib/api';
-import { getRuntimeInfo, type DesktopRuntimeInfo } from './lib/platform';
+import {
+  getRuntimeInfo,
+  getSidecarStatus,
+  hasCustomApiBaseUrl,
+  isTauriDesktop,
+  setDetectedSidecarBaseUrl,
+  type DesktopRuntimeInfo,
+} from './lib/platform';
 import {
   getEffectiveTheme,
   getStoredColorScheme,
@@ -63,8 +71,11 @@ export function App() {
   const [traceDrawerOpen, setTraceDrawerOpen] = useState(false);
 
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadInitialTab, setUploadInitialTab] = useState<IngestTab>('file');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('connections');
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [startingEngine, setStartingEngine] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [schemePref, setSchemePref] = useState<ColorSchemePref>(() => getStoredColorScheme());
   const [runtime, setRuntime] = useState<DesktopRuntimeInfo>({
@@ -83,33 +94,56 @@ export function App() {
   }, [meetings]);
 
   const loadWorkspace = useCallback(async (retryForSidecar = false) => {
-    const maxAttempts = retryForSidecar ? 16 : 1;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        setErrorBanner(null);
-        const [h, list, traces] = await Promise.all([
-          fetchHealth(),
-          fetchMeetings(),
-          fetchTraces().catch(() => [] as QueryTrace[]),
-        ]);
-        setHealth(h);
-        setMeetings(list);
-        setRecentTraces(traces);
-        if (traces.length > 0) {
-          setActiveTrace((prev) => prev ?? traces[0]);
+    const desktop = isTauriDesktop();
+    const maxAttempts = retryForSidecar ? (desktop ? 45 : 16) : 1;
+    if (retryForSidecar && desktop) {
+      setStartingEngine(true);
+    }
+
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        if (desktop && !hasCustomApiBaseUrl()) {
+          const sidecar = await getSidecarStatus();
+          if (sidecar?.base_url) {
+            setDetectedSidecarBaseUrl(sidecar.base_url);
+          }
+          if (sidecar && (sidecar.state === 'exited' || sidecar.state === 'error')) {
+            setErrorBanner(
+              sidecar.last_error ||
+                'Local Cadence backend exited unexpectedly. Open Settings -> Engine & Backend to inspect logs.',
+            );
+            return;
+          }
         }
-        return;
-      } catch (err) {
-        if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 600));
-          continue;
+
+        try {
+          setErrorBanner(null);
+          const [h, list, traces] = await Promise.all([
+            fetchHealth(),
+            fetchMeetings(),
+            fetchTraces().catch(() => [] as QueryTrace[]),
+          ]);
+          setHealth(h);
+          setMeetings(list);
+          setRecentTraces(traces);
+          if (traces.length > 0) {
+            setActiveTrace((prev) => prev ?? traces[0]);
+          }
+          return;
+        } catch (err) {
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          setErrorBanner(
+            err instanceof Error
+              ? `Unable to reach Cadence backend (${err.message}).`
+              : 'Unable to reach Cadence backend.',
+          );
         }
-        setErrorBanner(
-          err instanceof Error
-            ? `Unable to reach Cadence backend (${err.message}).`
-            : 'Unable to reach Cadence backend.',
-        );
       }
+    } finally {
+      setStartingEngine(false);
     }
   }, []);
 
@@ -361,7 +395,27 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setUploadOpen(true)}
+            onClick={() => {
+              setUploadInitialTab('record');
+              setUploadOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-[13px] font-semibold border press-scale"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            <Mic className="w-3.5 h-3.5" style={{ color: 'var(--accent-danger)' }} />
+            Record
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setUploadInitialTab('file');
+              setUploadOpen(true);
+            }}
             className="inline-flex items-center gap-1 h-8 px-4 rounded-full text-[13px] font-semibold text-white press-scale"
             style={{ backgroundColor: 'var(--accent-blue)' }}
           >
@@ -382,9 +436,12 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsInitialTab('connections');
+              setSettingsOpen(true);
+            }}
             aria-label="Settings"
-            title="Settings"
+            title="Settings & AI Connections"
             className="w-8 h-8 rounded-full flex items-center justify-center press-scale"
             style={{ color: 'var(--ink-secondary)' }}
           >
@@ -393,9 +450,25 @@ export function App() {
         </div>
       </header>
 
+      {startingEngine && !health && !errorBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-5 py-2 text-[13px] border-b flex items-center justify-between"
+          style={{
+            borderColor: 'var(--border-hairline)',
+            backgroundColor: 'var(--accent-blue-soft)',
+            color: 'var(--accent-blue)',
+          }}
+        >
+          <span>Starting local Cadence engine…</span>
+        </div>
+      )}
+
       {errorBanner && (
         <div
-          className="px-5 py-2 text-[13px] border-b flex items-center justify-between"
+          role="alert"
+          className="px-5 py-2 text-[13px] border-b flex flex-wrap items-center justify-between gap-2"
           style={{
             borderColor: 'var(--border-hairline)',
             backgroundColor: 'var(--accent-danger-soft)',
@@ -403,9 +476,28 @@ export function App() {
           }}
         >
           <span>{errorBanner}</span>
-          <button type="button" onClick={() => setErrorBanner(null)} className="underline">
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void loadWorkspace(true)}
+              className="font-semibold underline"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsInitialTab('engine');
+                setSettingsOpen(true);
+              }}
+              className="font-semibold underline"
+            >
+              Engine settings
+            </button>
+            <button type="button" onClick={() => setErrorBanner(null)} className="underline">
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -420,6 +512,10 @@ export function App() {
           hasConversation={messages.length > 0}
           health={health}
           runtime={runtime}
+          onOpenProviderSettings={() => {
+            setSettingsInitialTab('connections');
+            setSettingsOpen(true);
+          }}
         />
 
         <ChatPanel
@@ -467,17 +563,24 @@ export function App() {
 
       <UploadModal
         open={uploadOpen}
+        initialTab={uploadInitialTab}
+        transcriptionProvider={health?.transcription_provider ?? null}
         onClose={() => setUploadOpen(false)}
         onIngested={handleIngested}
+        onOpenProviderSettings={() => {
+          setSettingsInitialTab('connections');
+          setSettingsOpen(true);
+        }}
       />
 
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         onClose={() => setSettingsOpen(false)}
         health={health}
         runtime={runtime}
         onSchemeChange={setSchemePref}
-        onBackendSaved={() => void loadWorkspace()}
+        onBackendSaved={() => void loadWorkspace(true)}
       />
     </div>
   );

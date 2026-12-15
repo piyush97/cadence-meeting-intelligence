@@ -1,32 +1,58 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { FileAudio, FileText, FolderOpen, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { FileAudio, FileText, FolderOpen, Mic, Upload, X } from 'lucide-react';
 import { ingestTranscriptForm, uploadAudioMeeting } from '../lib/api';
 import { isTauriDesktop, pickNativeTranscriptFile } from '../lib/platform';
 import { useModalDialog } from '../lib/useDialog';
 import type { MeetingDetail } from '../types/api';
+import { AudioRecorder } from './AudioRecorder';
+
+export type IngestTab = 'record' | 'file' | 'paste' | 'audio';
 
 interface UploadModalProps {
   open: boolean;
+  initialTab?: IngestTab;
+  transcriptionProvider: string | null;
   onClose: () => void;
   onIngested: (meeting: MeetingDetail) => void;
+  onOpenProviderSettings: () => void;
 }
 
-type IngestTab = 'file' | 'paste' | 'audio';
-
-export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
+export function UploadModal({
+  open,
+  initialTab = 'file',
+  transcriptionProvider,
+  onClose,
+  onIngested,
+  onOpenProviderSettings,
+}: UploadModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  useModalDialog(dialogRef, open, onClose);
+  const [isRecordingActive, setIsRecordingActive] = useState(false);
 
-  const [tab, setTab] = useState<IngestTab>('file');
+  const handleClose = () => {
+    setIsRecordingActive(false);
+    onClose();
+  };
+
+  useModalDialog(dialogRef, open, handleClose);
+
+  const [tab, setTab] = useState<IngestTab>(initialTab);
   const [title, setTitle] = useState('');
   const [meetingDate, setMeetingDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [pastedText, setPastedText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [recordedFile, setRecordedFile] = useState<File | null>(null);
   const [nativeFilename, setNativeFilename] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const desktop = isTauriDesktop();
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(initialTab);
+    setError(null);
+    setRecordedFile(null);
+  }, [open, initialTab]);
 
   const handlePickNative = async () => {
     setError(null);
@@ -50,7 +76,17 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
     setSubmitting(true);
     try {
       let created: MeetingDetail;
-      if (tab === 'audio') {
+      if (tab === 'record') {
+        if (!recordedFile) {
+          throw new Error('Record and stop an audio clip first.');
+        }
+        const defaultTitle = `Recording ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+        created = await uploadAudioMeeting({
+          file: recordedFile,
+          title: title.trim() || defaultTitle,
+          meetingDate,
+        });
+      } else if (tab === 'audio') {
         if (!selectedFile) {
           throw new Error('Select an audio recording (.mp3, .wav, .m4a, .webm) first.');
         }
@@ -81,6 +117,7 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
       setTitle('');
       setPastedText('');
       setSelectedFile(null);
+      setRecordedFile(null);
       setNativeFilename(null);
       onIngested(created);
       onClose();
@@ -91,6 +128,13 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
     }
   };
 
+  const tabs: { id: IngestTab; label: string; Icon: typeof Mic }[] = [
+    { id: 'record', label: 'Record', Icon: Mic },
+    { id: 'file', label: 'Transcript', Icon: Upload },
+    { id: 'paste', label: 'Paste', Icon: FileText },
+    { id: 'audio', label: 'Audio file', Icon: FileAudio },
+  ];
+
   return (
     <dialog ref={dialogRef} closedby="any" aria-labelledby="ingest-dialog-title">
       <div className="flex flex-col">
@@ -99,7 +143,7 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
           style={{ borderColor: 'var(--border-soft)' }}
         >
           <h1 id="ingest-dialog-title" className="text-[20px] font-semibold m-0 font-display-tight">
-            Add meeting transcript or audio
+            Record or add meeting
           </h1>
           <button
             type="button"
@@ -117,26 +161,25 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
           <div
-            className="grid grid-cols-3 gap-1 p-1 rounded-full text-[13px]"
+            role="tablist"
+            aria-label="Meeting input method"
+            className="grid grid-cols-4 gap-1 p-1 rounded-full text-[13px]"
             style={{ backgroundColor: 'var(--bg-parchment)' }}
           >
-            {(
-              [
-                { id: 'file', label: 'Transcript file', Icon: Upload },
-                { id: 'paste', label: 'Paste text', Icon: FileText },
-                { id: 'audio', label: 'Audio', Icon: FileAudio },
-              ] as const
-            ).map(({ id, label, Icon }) => {
+            {tabs.map(({ id, label, Icon }) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
+                  id={`ingest-tab-${id}`}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => {
                     setTab(id);
                     setError(null);
                   }}
-                  className="py-1.5 px-3 rounded-full inline-flex items-center justify-center gap-1.5 press-scale"
+                  className="relative py-1.5 px-2 rounded-full inline-flex items-center justify-center gap-1.5 press-scale"
                   style={{
                     fontWeight: active ? 600 : 400,
                     backgroundColor: active ? 'var(--bg-canvas)' : 'transparent',
@@ -144,7 +187,7 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                   }}
                 >
                   <Icon className="w-3.5 h-3.5" />
-                  {label}
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -197,7 +240,20 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
             </div>
           </div>
 
-          {tab === 'file' && (
+          <div role="tabpanel" aria-labelledby="ingest-tab-record" hidden={tab !== 'record'}>
+            <AudioRecorder
+              active={open && tab === 'record'}
+              transcriptionProvider={transcriptionProvider}
+              onFileReady={(file) => setRecordedFile(file)}
+              onRecordingStateChange={setIsRecordingActive}
+              onOpenProviderSettings={() => {
+                dialogRef.current?.close();
+                onOpenProviderSettings();
+              }}
+            />
+          </div>
+
+          <div role="tabpanel" aria-labelledby="ingest-tab-file" hidden={tab !== 'file'}>
             <div className="space-y-3">
               <label
                 htmlFor="transcript-file-input"
@@ -228,9 +284,9 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                 </button>
               )}
             </div>
-          )}
+          </div>
 
-          {tab === 'paste' && (
+          <div role="tabpanel" aria-labelledby="ingest-tab-paste" hidden={tab !== 'paste'}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label
@@ -263,32 +319,33 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                 }}
               />
             </div>
-          )}
+          </div>
 
-          {tab === 'audio' && (
+          <div role="tabpanel" aria-labelledby="ingest-tab-audio" hidden={tab !== 'audio'}>
             <div className="space-y-2.5">
               <label
                 htmlFor="audio-file-input"
                 className="block text-[13px]"
                 style={{ color: 'var(--ink-secondary)' }}
               >
-                Choose an audio file (`.mp3`, `.wav`, `.m4a`, `.webm`, `.ogg`, `.flac`)
+                Choose an audio file (`.mp3`, `.wav`, `.m4a`, `.mp4`, `.webm`, `.ogg`, `.flac`)
               </label>
               <input
                 id="audio-file-input"
                 type="file"
-                accept=".mp3,.wav,.m4a,.webm,.ogg,.flac,audio/*"
+                accept=".mp3,.wav,.m4a,.mp4,.webm,.ogg,.flac,audio/*"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
                 className="block w-full text-[13px] file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-[13px] file:font-semibold file:cursor-pointer"
               />
               <p className="text-[12px] m-0" style={{ color: 'var(--ink-muted)' }}>
-                Normalizes audio with ffmpeg and transcribes using OpenAI Whisper or Gemini.
+                Transcribes using your configured Whisper-compatible or Gemini endpoint in Settings.
               </p>
             </div>
-          )}
+          </div>
 
           {error && (
             <div
+              role="alert"
               className="p-3.5 rounded-[11px] text-[13px]"
               style={{
                 backgroundColor: 'var(--accent-danger-soft)',
@@ -313,11 +370,15 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || isRecordingActive || (tab === 'record' && !recordedFile)}
               className="px-5 py-2 rounded-full text-[14px] font-semibold text-white press-scale disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent-blue)' }}
             >
-              {submitting ? 'Processing…' : tab === 'audio' ? 'Transcribe & index' : 'Add & index'}
+              {submitting
+                ? 'Processing…'
+                : tab === 'audio' || tab === 'record'
+                  ? 'Transcribe & index'
+                  : 'Add & index'}
             </button>
           </div>
         </form>
