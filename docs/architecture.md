@@ -1,8 +1,8 @@
 # Cadence Architecture
 
-Cadence is a Meeting Intelligence application built around a lightweight Python FastAPI + SQLite (`FTS5` + float32 vector store) backend, a React 19 + TypeScript + Tailwind v4 UI, and an optional Rust Tauri v2 desktop wrapper for Linux, macOS, and Windows.
+Cadence runs on a Python FastAPI backend backed by SQLite (`FTS5` plus stored float32 vectors), a React 19 + TypeScript + Tailwind v4 web UI, and an optional Rust Tauri v2 desktop wrapper for Linux, macOS, and Windows.
 
-## System Topology
+## System topology
 
 ```mermaid
 flowchart LR
@@ -39,28 +39,29 @@ flowchart LR
     RAG --> Traces
 ```
 
-## Key Subsystems
+## Subsystems
 
-### 1. Multi-Format Ingestion & Turn-Aware Chunking (`backend/app/ingestion/`)
-- **`parser.py`**: Normalizes `.txt`, `.md`, `.vtt`, and `.srt` transcripts into ordered `ParsedUtterance` records (`seq`, `speaker`, `start_sec`, `end_sec`, `timestamp_label`, `text`), merging continuation lines within a speaker turn.
-- **`chunker.py`**: Groups consecutive speaker turns into ~240-word windows with a 1-turn overlap (`chunk_utterances`). Splitting never breaks mid-utterance unless a single monologue exceeds 1.5x the target word budget, preserving exact speaker attribution and timestamp boundaries (`start_ts`–`end_ts`).
-- **`extractor.py`**: Extracts executive summary, topics, decisions, and action items bound to their exact `utterance_id` and `timestamp_label`. Uses structured JSON prompting when a live LLM is configured and falls back deterministically to speech-act heuristics (`extract_heuristic`) when running offline or if JSON parsing fails.
-- **`transcriber.py`**: Optional voice-to-transcript path using `ffmpeg` to normalize `.mp3`, `.wav`, `.m4a`, `.webm`, `.ogg`, or `.flac` audio to mono 16 kHz before calling OpenAI Whisper or Gemini audio transcription.
+### 1. Multi-format ingestion and turn-aware chunking (`backend/app/ingestion/`)
+- `parser.py` normalizes `.txt`, `.md`, `.vtt`, and `.srt` transcripts into ordered `ParsedUtterance` records (`seq`, `speaker`, `start_sec`, `end_sec`, `timestamp_label`, `text`) and merges wrapped continuation lines inside the same speaker turn.
+- `chunker.py` groups consecutive turns into ~240-word windows with a 1-turn overlap (`chunk_utterances`). It keeps speaker turns intact unless a single monologue exceeds 1.5x the target word count, so speaker labels and `start_ts`–`end_ts` ranges stay accurate.
+- `extractor.py` extracts a short summary, topics, decisions, and action items linked to each source `utterance_id` and `timestamp_label`. Live LLMs receive a strict JSON prompt; offline mode and JSON parse errors fall back to `extract_heuristic`.
+- `transcriber.py` handles optional audio uploads (`.mp3`, `.wav`, `.m4a`, `.webm`, `.ogg`, `.flac`). It normalizes audio to mono 16 kHz with `ffmpeg`, then calls OpenAI Whisper or Gemini audio transcription.
 
-### 2. Hybrid Retrieval & Reciprocal Rank Fusion (`backend/app/rag/retriever.py`)
-Pure dense vector search frequently misses exact identifiers (`PgBouncer`, `mobile_sso_v1`, `SEV-1`, `S3 Object Lock`), while pure lexical BM25 struggles with paraphrases. Cadence runs both on every query:
-1. **Lexical BM25 (`chunks_fts`)**: User queries are sanitized (`sanitize_fts_query`) to strip punctuation and FTS operators, eliminating syntax errors while boosting matching keywords.
-2. **Dense Cosine Similarity**: Candidate chunks matching active metadata filters (`meeting_ids`, `speaker`) and matching the active embedding dimension are scored in-memory via NumPy matrix multiplication.
-3. **Reciprocal Rank Fusion (RRF)**: Ranks are fused via `0.55 / (60 + bm25_rank) + 0.45 / (60 + vector_rank)` plus a small speaker-mention boost, followed by a per-meeting diversity cap (`max_per_meeting = 3`) on cross-meeting queries so one verbose meeting does not crowd out evidence from other meetings.
+### 2. Hybrid retrieval and Reciprocal Rank Fusion (`backend/app/rag/retriever.py`)
+Dense vector search alone often misses exact identifiers like `PgBouncer`, `mobile_sso_v1`, `SEV-1`, or `S3 Object Lock`, while BM25 misses paraphrases. Cadence combines both on every query:
 
-### 3. Guardrails, Context Management & Observability (`guardrails.py`, `context.py`, `pipeline.py`)
-- **Input Guardrail**: Enforces query length bounds (`<= 2000` chars), blocks prompt-injection / instruction-override attempts, and logs potential PII patterns.
-- **Query Condensation & Context Packing**: Short/referential follow-ups (`"What was the deadline for that?"`) are expanded with prior user-turn context before retrieval (`effective_query`). Retrieved chunks are packed into `[C1]`, `[C2]`, ... blocks up to `MAX_CONTEXT_TOKENS` (3500).
-- **Abstention Gate**: If retrieval yields no chunks or falls below the lexical + semantic relevance floor, the pipeline abstains cleanly rather than prompting the LLM to guess.
-- **Output Citation Verification**: Extracts every `[C#]` marker from the model's answer, strips any hallucinated IDs outside the retrieved set, and attaches structured `CitationOut` metadata (`meeting_id`, `utterance_id`, `timestamp_label`) for one-click transcript jumping in the UI.
-- **Per-Query Traces**: Every turn records stage-by-stage latencies (`guardrail_in_ms`, `embed_ms`, `retrieval_ms`, `llm_ms`, `guardrail_out_ms`, `total_ms`), token budget usage, guardrail flags, and ranked chunk scores in `query_traces`.
+1. `chunks_fts` (BM25): `sanitize_fts_query` strips punctuation and FTS operators so raw user input cannot cause SQLite `MATCH` syntax errors.
+2. Dense cosine similarity: candidate chunks that pass active metadata filters (`meeting_ids`, `speaker`) and match the active `embedding_dim` are scored in memory with NumPy.
+3. Reciprocal Rank Fusion: both ranked lists merge via `0.55 / (60 + bm25_rank) + 0.45 / (60 + vector_rank)`, plus a small boost when the query names a speaker directly. Cross-meeting queries enforce `max_per_meeting = 3` so one verbose meeting cannot take all context slots.
 
-### 4. Cross-Platform Rust Desktop Shell (`frontend/src-tauri/`)
-The React UI ships as both a standard web app and a native **Tauri v2** desktop binary (`cadence-desktop`) for Linux, macOS, and Windows:
-- `frontend/src/lib/platform.ts` dynamically loads `@tauri-apps/api` and `@tauri-apps/plugin-dialog` only when `__TAURI_INTERNALS__` is present, keeping the web bundle completely clean.
-- Native Rust commands (`get_runtime_info`, `check_backend_health`, `read_transcript_file`) provide native OS file dialogs, UTF-8 size-guarded file loading, and non-blocking TCP health probes without heavy runtime dependencies.
+### 3. Guardrails, context management, and tracing (`guardrails.py`, `context.py`, `pipeline.py`)
+- Input guardrail: enforces the `<= 2000` character limit, blocks prompt-injection and instruction-override patterns, and flags PII patterns for the trace log.
+- Query condensation and context packing: short or referential follow-ups (`"What was the deadline for that?"`) pull prior user-turn context into `effective_query`. Top chunks pack into `[C1]`, `[C2]`, ... blocks up to `MAX_CONTEXT_TOKENS` (3500).
+- Abstention gate: if no chunks match or lexical and semantic scores fall below threshold, the pipeline abstains instead of asking the model to guess.
+- Output citation verification: scans `[C#]` markers in the answer, removes any ID outside the retrieved chunk set, and builds `CitationOut` objects (`meeting_id`, `utterance_id`, `timestamp_label`) for jumping straight to that turn in the transcript.
+- Per-query traces: every request records millisecond stage timings (`guardrail_in_ms`, `embed_ms`, `retrieval_ms`, `llm_ms`, `guardrail_out_ms`, `total_ms`), token usage, guardrail flags, and ranked chunk scores in `query_traces`.
+
+### 4. Cross-platform Rust desktop shell (`frontend/src-tauri/`)
+The React frontend runs both in the browser and inside a Tauri v2 desktop binary (`cadence-desktop`) on Linux, macOS, and Windows:
+- `frontend/src/lib/platform.ts` loads `@tauri-apps/api` and `@tauri-apps/plugin-dialog` dynamically only when `__TAURI_INTERNALS__` is present, so standard web builds carry no desktop runtime assumptions.
+- Rust IPC commands (`get_runtime_info`, `check_backend_health`, `read_transcript_file`) expose native OS file pickers, UTF-8 size-checked file reads, and fast TCP health probes without extra network crates.

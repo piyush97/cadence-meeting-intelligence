@@ -1,8 +1,8 @@
-# Cadence — Meeting Intelligence System
+# Cadence: Meeting Intelligence System
 
-**Cadence** is an open-source, cross-platform Meeting Intelligence workspace (Option 3) built with **FastAPI**, **SQLite (`FTS5` + vector store)**, **React + TypeScript + Tailwind CSS**, and a lightweight **Rust Tauri v2** desktop shell for Linux, macOS, and Windows.
+Cadence is an open-source meeting intelligence app (Option 3). The backend runs on FastAPI and SQLite (`FTS5` plus stored float32 vectors), the web UI uses React, TypeScript, and Tailwind CSS, and an optional Rust Tauri v2 shell packages the same interface for Linux, macOS, and Windows.
 
-Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`) — or audio recordings (`.mp3`, `.wav`, `.m4a`, `.webm`) — to automatically extract speaker-attributed decisions and action items, ask grounded cross-meeting questions with one-click timestamp citations, and inspect every retrieval score, token budget, and guardrail check live in the app.
+Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`) or audio recordings (`.mp3`, `.wav`, `.m4a`, `.webm`). Cadence parses speaker turns, extracts decisions and action items, answers questions across meetings with clickable timestamp citations, and shows retrieval scores, token budgets, and guardrail checks inside the app.
 
 ![Cadence Walkthrough](docs/screenshots/walkthrough.gif)
 
@@ -10,7 +10,7 @@ Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`) — or audio
 
 ## Screenshots
 
-**Main 3-Pane Workspace**
+Main 3-pane workspace:
 
 ![Workspace Overview](docs/screenshots/01-workspace.png)
 
@@ -24,11 +24,11 @@ Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`) — or audio
 
 ---
 
-## Quick Setup
+## Quick setup
 
-Cadence works **out of the box with zero API keys** (using its deterministic local hybrid engine + 4 pre-seeded realistic engineering meeting transcripts in `backend/sample_data/`) and automatically upgrades to **OpenAI**, **Google Gemini**, **9Router**, or **Ollama** whenever configured in `.env`.
+Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you set credentials for OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically.
 
-### 1. Docker Compose (Recommended — 1 Command)
+### 1. Docker Compose (recommended)
 
 ```bash
 cp .env.example .env   # Optional: add OPENAI_API_KEY or GEMINI_API_KEY
@@ -36,11 +36,11 @@ docker compose up --build
 ```
 
 - Web UI: `http://localhost:3000`
-- Backend API & OpenAPI docs: `http://localhost:8000/docs`
+- Backend API and OpenAPI docs: `http://localhost:8000/docs`
 
-### 2. Local Web Development
+### 2. Local web development
 
-**Prerequisites:** Python `>=3.12` with `uv`, Node.js `>=20`, and `ffmpeg` (optional, for audio normalization).
+Prerequisites: Python `>=3.12` with `uv`, Node.js `>=20`, and `ffmpeg` (optional, for audio normalization).
 
 ```bash
 # Terminal 1 — Backend (http://127.0.0.1:8000)
@@ -54,11 +54,11 @@ npm install
 npm run dev
 ```
 
-### 3. Native Cross-Platform Desktop App (Rust + Tauri v2)
+### 3. Native desktop app (Rust + Tauri v2)
 
-Cadence ships a lightweight Rust desktop wrapper (`frontend/src-tauri/`) targeting **Linux, macOS, and Windows** with native OS file dialogs and zero Electron bloat.
+Cadence includes a Rust Tauri v2 shell (`frontend/src-tauri/`) for Linux, macOS, and Windows. It uses the OS WebView instead of bundling Chromium and wires up native file dialogs.
 
-**Prerequisites:** Rust toolchain (`rustup`), plus OS WebView prerequisites ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
+Prerequisites: Rust toolchain (`rustup`), plus OS WebView prerequisites ([Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
 ```bash
 # Start backend in one terminal:
@@ -72,9 +72,9 @@ npm run tauri:build    # Release bundle (.AppImage/.deb, .dmg, .msi/.exe)
 
 ---
 
-## Architecture Overview
+## Architecture overview
 
-See [`docs/architecture.md`](docs/architecture.md) for full subsystem details.
+See [`docs/architecture.md`](docs/architecture.md) for subsystem details.
 
 ```mermaid
 flowchart LR
@@ -110,33 +110,33 @@ flowchart LR
 
 ---
 
-## Hyperscaler Productionization
+## Productionizing on a hyperscaler
 
-See [`docs/production-cloud.md`](docs/production-cloud.md) for the complete cloud architecture across **AWS**, **GCP**, **Azure**, and **Cloudflare**. In summary, moving Cadence from single-node local/desktop to multi-tenant cloud requires:
+[`docs/production-cloud.md`](docs/production-cloud.md) maps each local component to managed services on AWS, GCP, Azure, and Cloudflare. Moving Cadence from a single-node local setup to multi-tenant production comes down to four changes:
 
-1. **Database & Vector Index:** Replace SQLite + in-memory NumPy scan with **PostgreSQL (`pgvector` HNSW + `tsvector` GIN)** (or **Cloudflare D1 + Vectorize** / **OpenSearch**) with `tenant_id` Row-Level Security.
-2. **Async Media & Ingestion Workers:** Move `transcriber.py` and batch embedding behind **S3/GCS/R2 presigned uploads + SQS/Cloud Tasks/Cloudflare Queues**, returning `202 Accepted` + streaming job status instead of holding HTTP request workers open.
-3. **Observability & Compliance:** Export structured JSON traces to **OpenTelemetry / Langfuse / CloudWatch**, enforce OIDC auth + RBAC, and run **PII redaction (Presidio / Cloud DLP)** before third-party LLM calls.
-4. **CI Eval Gates & Cost Controls:** Gate prompt/retriever changes on `backend/evals/run_eval.py` in CI, add Redis semantic caching, and enforce per-tenant token/audio quotas.
+1. Replace SQLite and in-memory NumPy cosine scans with PostgreSQL (`pgvector` HNSW + `tsvector` GIN), OpenSearch, or Cloudflare D1 + Vectorize, with `tenant_id` Row-Level Security on every table.
+2. Move audio transcription (`transcriber.py`) and batch embedding out of HTTP request handlers onto S3/GCS/R2 presigned uploads plus SQS, Cloud Tasks, or Cloudflare Queues, returning `202 Accepted` and streaming job status to the UI.
+3. Export structured JSON traces to OpenTelemetry, Langfuse, or CloudWatch, add OIDC auth and workspace RBAC, and redact PII with Presidio or cloud DLP before sending transcript text to third-party LLM APIs.
+4. Run `backend/evals/run_eval.py` as a CI gate on prompt or retrieval changes, cache repeated workspace queries in Redis, and enforce per-tenant token and audio-minute limits.
 
 ---
 
-## RAG / LLM Approach & Decisions
+## RAG and LLM decisions
 
-| Dimension | Alternatives Considered | Final Choice & Rationale |
+| Dimension | Alternatives considered | Final choice and reasoning |
 | :--- | :--- | :--- |
-| **LLM & Provider Layer** | Hardcoded OpenAI SDK, LangChain abstractions | **Custom lightweight async `LLMProvider` (`httpx`)** supporting OpenAI, Gemini, 9Router, Ollama, and a deterministic offline extractive provider (`LocalExtractiveLLMProvider`) with `ResilientLLMProvider` fallback. Zero framework lock-in and zero-cost CI. |
-| **Embedding Model** | SentenceTransformers (`torch` ~2GB image), OpenAI-only | **Dual path:** `text-embedding-3-small` / `text-embedding-004` / Ollama `nomic-embed-text` when configured; 256-dim signed n-gram feature hashing (`LocalHashEmbeddingProvider`) offline. Stored `embedding_dim` triggers automatic re-embedding on provider switch. |
-| **Vector & Search Store** | ChromaDB, Qdrant container, Pinecone | **SQLite `FTS5` (BM25) + float32 `BLOB` cosine similarity** in one zero-infra file (`cadence.db`). Eliminates extra containers for reviewers and desktop users while supporting real hybrid retrieval. |
-| **Chunking Strategy** | Fixed 500-char splitting, Naive sentence splitting | **Turn-aware sliding window (`~240` words, `1`-turn overlap)** in `backend/app/ingestion/chunker.py`. Never splits mid-speaker-turn (unless a single monologue exceeds `1.5x` target), preserving exact speaker & timestamp attribution. |
-| **Retrieval & Ranking** | Pure dense vector top-k | **Hybrid BM25 + Dense Vector merged via Reciprocal Rank Fusion (RRF)** (`0.55 / (60 + bm25_rank) + 0.45 / (60 + vec_rank)`) + speaker-mention boost + per-meeting diversity cap (`max_per_meeting = 3`) so one meeting doesn't crowd out cross-meeting evidence. |
-| **Context Management** | Stuffing full transcripts or unbounded chat history | **Query condensation** for short/referential follow-ups (`condense_query`), bounded history (`4` turns), and strict token-budgeted chunk packing (`MAX_CONTEXT_TOKENS = 3500`). |
-| **Guardrails** | Unfiltered prompt passthrough | **Input screening** (2,000-char cap, prompt-injection pattern blocking, PII flagging) + **abstention gate** (refuses to guess on low lexical/semantic evidence) + **output citation verification** (strips hallucinated `[C#]` IDs not present in retrieved context). |
-| **Observability** | Print statements only | **Structured JSON logs** with `X-Request-Id`, persisted `query_traces` in SQLite, `/api/metrics`, and an **in-app RAG Trace Inspector** showing stage latency bars, token budget, and per-chunk BM25/Vector/RRF ranks. |
+| LLM and provider layer | Hardcoded OpenAI SDK, LangChain | Custom async `LLMProvider` over `httpx` covering OpenAI, Gemini, 9Router, Ollama, and an offline extractive fallback (`LocalExtractiveLLMProvider`) wrapped in `ResilientLLMProvider`. Keeps provider code under 350 lines and lets CI run without API keys. |
+| Embedding model | SentenceTransformers (`torch` ~2 GB image), OpenAI-only | `text-embedding-3-small`, `text-embedding-004`, or Ollama `nomic-embed-text` when configured; 256-dim signed n-gram hashing (`LocalHashEmbeddingProvider`) offline. Each chunk stores `embedding_dim`, and startup re-embeds stale chunks if you switch providers. |
+| Vector and search store | ChromaDB, Qdrant container, Pinecone | SQLite `FTS5` (BM25) plus float32 `BLOB` cosine similarity in one file (`cadence.db`). Avoids extra containers for local reviewers and desktop users while supporting real hybrid retrieval. |
+| Chunking strategy | Fixed 500-char splitting, sentence splitting | Turn-aware sliding window (`~240` words, `1`-turn overlap) in `backend/app/ingestion/chunker.py`. Keeps speaker turns intact unless a single monologue exceeds `1.5x` the target size, so speaker names and timestamps stay accurate. |
+| Retrieval and ranking | Dense vector top-k only | Hybrid BM25 + dense vector search merged with Reciprocal Rank Fusion (`0.55 / (60 + bm25_rank) + 0.45 / (60 + vec_rank)`), a small boost for explicit speaker mentions, and a `max_per_meeting = 3` cap on cross-meeting queries so one long transcript does not crowd out the rest. |
+| Context management | Stuffing full transcripts or unbounded history | Short or referential follow-ups get expanded with prior user context (`condense_query`), chat history stays bounded to `4` turns, and retrieved chunks pack into `MAX_CONTEXT_TOKENS = 3500`. |
+| Guardrails | Unfiltered prompt passthrough | Input checks enforce a 2,000-character limit, block prompt-injection patterns, and flag PII. An abstention gate refuses low-evidence queries before calling the LLM, and output verification strips any `[C#]` marker that was not in the retrieved chunks. |
+| Observability | Print statements only | Structured JSON logs tagged with `X-Request-Id`, persisted `query_traces` in SQLite, `/api/metrics`, and an in-app RAG Trace Inspector showing stage latencies, token budget, and per-chunk BM25, vector, and RRF scores. |
 
-### Automated RAG Evaluation Results (`backend/evals/run_eval.py`)
+### Automated RAG evaluation (`backend/evals/run_eval.py`)
 
-Evaluated across **12 golden test cases** (factual, speaker attribution, cross-meeting synthesis, unanswerable abstention, and prompt-injection defense) in deterministic `local` mode:
+Measured across 12 golden cases (factual recall, speaker attribution, cross-meeting questions, unanswerable queries, and prompt-injection attempts) in deterministic `local` mode:
 
 | Metric | Score |
 | :--- | :---: |
@@ -151,9 +151,9 @@ Evaluated across **12 golden test cases** (factual, speaker attribution, cross-m
 
 ---
 
-## Testing, Linting & Evaluation
+## Testing, linting, and evaluation
 
-Run the full verification suite locally (no paid API keys required):
+Run the full check suite locally with no API keys required:
 
 ```bash
 # 1. Backend lint (Ruff)
@@ -177,48 +177,48 @@ docker compose config -q
 
 ---
 
-## Key Technical Decisions & Trade-offs
+## Key technical decisions and trade-offs
 
-1. **No LangChain / LlamaIndex:** For a focused single-pipeline RAG app, direct Python modules (`parser`, `chunker`, `retriever`, `guardrails`, `pipeline`) are ~500 lines total, debuggable in seconds, and trivial to instrument with exact millisecond stage timings.
-2. **SQLite WAL + FTS5 instead of separate Postgres/Qdrant containers:** Keeps local setup, Docker Compose, and the native Tauri desktop build lightweight. The trade-off is single-node memory scaling (addressed in `docs/production-cloud.md`).
-3. **Tauri v2 (Rust) alongside Web rather than Electron:** Gives a cross-platform native desktop shell (`frontend/src-tauri/`) with ~50 lines of clean Rust commands and OS file dialogs while sharing 100% of the React TypeScript UI via a tiny guarded `platform.ts` bridge.
-4. **Heuristic + LLM Dual Extraction:** Structured decision/action-item extraction uses strict JSON prompting with live LLMs and falls back to speech-act heuristics (`extract_heuristic`) offline or on JSON parse failure, so ingestion never fails silently.
-
----
-
-## Engineering Standards Followed (and Skipped)
-
-**Followed:**
-- **Type safety & validation:** Strict TypeScript (`tsc -b`), Pydantic v2 request/response schemas, `Annotated` FastAPI dependencies, and Ruff (`E, F, I, UP, B`) linting with zero errors.
-- **Automated testing & evals:** 12 unit + integration tests (`pytest`) covering parsing, turn-aware chunking, FTS5 sanitization, RRF filtering, guardrails, and full API lifecycle, plus a 12-case repeatable RAG eval harness.
-- **Web platform standards:** Native `<dialog>` modals (`showModal()`, `closedby="any"` + fallback, `overscroll-behavior: contain`), IME-safe `Enter` submission in chat, system/light/dark `color-scheme` support, and visible `:focus-visible` outlines.
-- **Containerization:** Multi-stage Nginx frontend build + Python 3.12 `uv` backend with `ffmpeg` and healthchecks.
-
-**Intentionally Skipped (for scope/time):**
-- **User accounts / OIDC auth & multi-tenant workspaces** (single local workspace assumed for assessment/desktop preview).
-- **Streaming SSE token output** in `/api/chat` (currently returns the full verified answer + citations + trace atomically once output citation verification completes).
-- **Automated frontend Playwright/Vitest test suite** (verified via `tsc -b`, `vite build`, and live headless Chromium CDP console/interaction checks instead).
-- **Sidecar bundling of Python backend inside the Tauri installer** (currently the Rust shell connects to a local or remote Cadence backend URL; sidecar PyInstaller/Nuitka bundling is next on the desktop roadmap).
+1. **No LangChain or LlamaIndex.** For a single RAG pipeline, plain Python modules (`parser`, `chunker`, `retriever`, `guardrails`, `pipeline`) total around 500 lines. That makes retrieval math easy to inspect and stage-by-stage timing trivial to instrument without digging through callback abstractions.
+2. **SQLite WAL + FTS5 over separate Postgres and Qdrant containers.** A single file keeps `docker compose up`, local dev, and desktop usage simple. The trade-off is single-node memory scaling once chunk counts climb into the tens of thousands, which [`docs/production-cloud.md`](docs/production-cloud.md) addresses.
+3. **Tauri v2 (Rust) instead of Electron.** Wrapping the React UI in `frontend/src-tauri/` adds about 110 lines of Rust for native file dialogs and backend health checks while keeping the web build completely decoupled through `frontend/src/lib/platform.ts`.
+4. **LLM extraction with heuristic fallback.** Decision and action-item extraction asks live LLMs for strict JSON, then falls back to deterministic speech-act rules (`extract_heuristic`) when running offline or if the model returns malformed JSON.
 
 ---
 
-## How I Used AI Tools
+## Engineering standards followed and skipped
 
-> **[Personalize before submitting]** The factual notes below summarize the workflow used to build this repo — review and replace/expand with your own personal workflow, rules, and takeaways before sharing with reviewers.
+What I enforced:
+- Strict TypeScript (`tsc -b`), Pydantic v2 schemas, `Annotated` FastAPI dependencies, and Ruff (`E, F, I, UP, B`) with zero lint errors.
+- 12 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, and the full HTTP lifecycle, plus the 12-case RAG eval harness and GitHub Actions CI.
+- Native `<dialog>` modals (`showModal()`, `closedby="any"` with a pointer-bounds fallback, `overscroll-behavior: contain`), IME-safe `Enter` submission in chat, system/light/dark `color-scheme` support, and visible `:focus-visible` focus rings.
+- Multi-stage Nginx frontend build and a Python 3.12 `uv` backend image with `ffmpeg` and container healthchecks.
 
-- **Architecture-first workflow:** Locked down the data schema, chunking invariants, hybrid RRF fusion formula, and API contract before generating UI or boilerplate code.
-- **Verification over trust:** Paired AI-assisted code generation with deterministic unit/API tests (`pytest`), Ruff linting, TypeScript strict builds (`tsc -b`), `cargo check` for Rust, and live headless Chromium inspection of rendered screenshots.
-- **My Do's & Don'ts:**
-  - *Do:* Keep RAG primitives (chunking, retrieval, guardrails) in small pure modules with unit tests rather than hiding them behind opaque frameworks.
-  - *Do:* Inspect rendered UI screenshots and actual API responses rather than assuming generated CSS/layouts look right.
-  - *Don't:* Let AI tools write unverified claims in docs or skip edge-case sanitization (e.g., FTS5 punctuation crashes or embedding dimension mismatches when switching providers).
+What I skipped for time and scope:
+- User accounts, OIDC auth, and multi-tenant workspaces (assumes a single local workspace).
+- Token-by-token SSE streaming on `/api/chat` (returns the full answer once citation verification finishes).
+- Automated Playwright/Vitest UI test suites (verified via `tsc -b`, `vite build`, and headless Chromium console and interaction checks).
+- Bundling the Python backend as a Tauri sidecar binary (the desktop app currently points at a local or remote Cadence API URL).
 
 ---
 
-## What I'd Do Differently With More Time
+## How I used AI coding tools
 
-> **[Personalize before submitting]**
+I kept the schema, retrieval math, and verification rules in my own hands and used AI coding tools to move faster on implementation:
 
-1. **Bundle the backend as a Tauri sidecar:** Package the Python FastAPI server (or port the lightweight local engine to Rust/candle or llama.cpp) so the desktop `.AppImage` / `.dmg` / `.msi` launches in one click without starting `uvicorn` separately.
-2. **Real speaker diarization for audio uploads:** Pair Whisper timestamps with `pyannote-audio` / local `whisper.cpp` so uploaded `.mp3`/`.wav` recordings run completely offline with accurate speaker attribution.
-3. **LLM-as-Judge faithfulness evals + streaming:** Add token streaming (`SSE`) with post-stream citation highlighting and expand `evals/run_eval.py` with live-LLM groundedness scoring on a larger 50+ query benchmark.
+- I defined the SQLite schema, turn-aware chunking boundaries, RRF weights, guardrail rules, and API contract before letting the assistant scaffold handlers or React components.
+- Every generated module had to clear automated checks before moving on: `ruff`, `pytest`, `evals/run_eval.py`, `tsc -b`, `vite build`, and `cargo check`.
+- When I caught edge cases, I added targeted tests so they stayed covered. Two concrete examples: sanitizing FTS5 punctuation (`C++`, `Q4/2026`, quotes) so natural-language queries do not throw SQLite syntax errors, and auto-re-embedding chunks when switching between local 256-dim embeddings and OpenAI or Gemini.
+- I inspected rendered screenshots in headless Chromium instead of trusting generated CSS, which caught unrendered inline markdown (italic notes and backtick identifiers) in chat bubbles.
+
+What I avoid with AI assistants:
+- Letting them pull in heavy frameworks like LangChain when a few small testable modules do the job better.
+- Accepting benchmark claims or documentation that aren't backed by commands I actually ran.
+
+---
+
+## What I would build next
+
+1. **Tauri sidecar backend.** Package the FastAPI server (or move local retrieval and embedding into Rust) so the `.AppImage`, `.dmg`, and `.msi` desktop builds launch in one click without starting `uvicorn` separately.
+2. **Offline speaker diarization for audio.** Combine local `whisper.cpp` with speaker diarization (`pyannote-audio`) so uploaded recordings run completely offline and attribute turns to individual voices.
+3. **Streaming answers and live-LLM evals.** Stream tokens over SSE while buffering citation verification, and expand `evals/run_eval.py` to 50+ multi-meeting queries with LLM-as-judge faithfulness scoring.
