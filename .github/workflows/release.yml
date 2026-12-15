@@ -5,25 +5,111 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (defaults to v<frontend/package.json version>)"
+        required: false
+        default: ""
+        type: string
+      targets:
+        description: "Release targets to build"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macos-arch
 
 permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      matrix: ${{ steps.meta.outputs.matrix }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag, ensure release exists, and build matrix
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          input_targets = os.environ.get("INPUT_TARGETS", "all").strip()
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+
+          if ref.startswith("refs/tags/"):
+              tag = ref_name
+          elif input_tag:
+              tag = input_tag
+          else:
+              with open("frontend/package.json", encoding="utf-8") as f:
+                  tag = f"v{json.load(f)['version']}"
+
+          view = subprocess.run(
+              ["gh", "release", "view", tag, "--repo", repo],
+              stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL,
+          )
+          if view.returncode != 0:
+              notes = "\n".join([
+                  "Standalone cross-platform desktop installers for Cadence Meeting Intelligence.",
+                  "",
+                  "Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or API keys required to launch and use.",
+                  "",
+                  "- **Windows:** `.exe` (NSIS setup) and `.msi` installer",
+                  "- **macOS:** `.dmg` disk image",
+                  "- **Debian / Ubuntu:** `.deb` package",
+                  "- **Fedora / RHEL / openSUSE:** `.rpm` package",
+                  "- **Universal Linux:** `.AppImage` portable executable",
+                  "- **Arch Linux:** `.pkg.tar.zst` package (`pacman -U`) and `PKGBUILD`",
+              ])
+              subprocess.run(
+                  [
+                      "gh", "release", "create", tag,
+                      "--repo", repo,
+                      "--target", sha,
+                      "--title", f"Cadence {tag}",
+                      "--notes", notes,
+                  ],
+                  check=True,
+              )
+
+          if event_name == "workflow_dispatch" and input_targets == "macos-arch":
+              matrix = [{"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"}]
+          else:
+              matrix = [
+                  {"os": "ubuntu-latest", "bundles": "deb,appimage,rpm", "python_cmd": "python3"},
+                  {"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"},
+                  {"os": "windows-latest", "bundles": "nsis,msi", "python_cmd": "python"},
+              ]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"matrix={json.dumps(matrix)}\n")
+          PY
+
   build-and-release:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            bundles: deb,appimage,rpm
-            python_cmd: python3
-          - os: macos-latest
-            bundles: dmg
-            python_cmd: python3
-          - os: windows-latest
-            bundles: nsis,msi
-            python_cmd: python
+        include: ${{ fromJSON(needs.prepare-release.outputs.matrix) }}
 
     runs-on: ${{ matrix.os }}
 
@@ -59,32 +145,21 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build Tauri installers & publish release
+      - name: Build Tauri installers & upload to release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: 1
         with:
           projectPath: frontend
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v__VERSION__' }}
-          releaseName: "Cadence v__VERSION__"
-          releaseBody: |
-            Standalone cross-platform desktop installers for Cadence Meeting Intelligence.
-
-            Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or API keys required to launch and use.
-
-            - **Windows:** `.exe` (NSIS setup) and `.msi` installer
-            - **macOS:** `.dmg` disk image
-            - **Debian / Ubuntu:** `.deb` package
-            - **Fedora / RHEL / openSUSE:** `.rpm` package
-            - **Universal Linux:** `.AppImage` portable executable
-            - **Arch Linux:** `.pkg.tar.zst` package (`pacman -U`) and `PKGBUILD`
+          tagName: ${{ needs.prepare-release.outputs.tag }}
+          releaseName: "Cadence ${{ needs.prepare-release.outputs.tag }}"
           releaseDraft: false
           prerelease: false
           args: --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
 
   build-arch:
-    needs: build-and-release
+    needs: prepare-release
     runs-on: ubuntu-latest
     container: archlinux:base-devel
 
@@ -107,11 +182,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v$(node -p "require('./frontend/package.json').version")"
-          fi
+          TAG="${{ needs.prepare-release.outputs.tag }}"
           gh release upload "$TAG" \
             /home/builder/src/packaging/arch/cadence-*.pkg.tar.zst \
             packaging/arch/PKGBUILD \
