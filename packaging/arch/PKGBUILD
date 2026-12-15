@@ -1,0 +1,75 @@
+# Maintainer: Piyush Mehta <hello@piyushmehta.com>
+pkgname=cadence
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Cross-platform Meeting Intelligence System with hybrid RAG, citations, and trace observability"
+arch=('x86_64')
+url="https://github.com/piyush97/cadence-meeting-intelligence"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
+optdepends=('ffmpeg: audio file transcription support')
+makedepends=('rust' 'cargo' 'nodejs' 'npm' 'python' 'uv' 'webkit2gtk-4.1' 'gtk3' 'librsvg')
+# Stripping corrupts the PyInstaller --onefile archive appended to cadence-backend.
+options=('!strip' '!debug')
+source=('cadence.desktop')
+sha256sums=('SKIP')
+
+build() {
+  local _src="${CADENCE_SRC_DIR:-$(cd "$startdir/../.." && pwd)}"
+  if [[ ! -f "$_src/scripts/build-sidecar.py" ]]; then
+    echo "Error: Cadence repository root not found at '$_src'." >&2
+    echo "Run makepkg from packaging/arch/ inside a repository checkout or set CADENCE_SRC_DIR." >&2
+    return 1
+  fi
+
+  rm -rf "$srcdir/cadence"
+  mkdir -p "$srcdir/cadence"
+  tar -C "$_src" \
+    --exclude='.git' \
+    --exclude='frontend/node_modules' \
+    --exclude='frontend/dist' \
+    --exclude='frontend/src-tauri/target' \
+    --exclude='frontend/src-tauri/binaries' \
+    --exclude='backend/.venv' \
+    --exclude='backend/build' \
+    --exclude='backend/dist' \
+    --exclude='data' \
+    --exclude='packaging/arch/src' \
+    --exclude='packaging/arch/pkg' \
+    --exclude='packaging/arch/*.pkg.tar.*' \
+    -cf - . | tar -C "$srcdir/cadence" -xf -
+
+  cd "$srcdir/cadence/backend"
+  uv sync --frozen --python 3.12
+
+  cd "$srcdir/cadence"
+  python3 scripts/build-sidecar.py
+
+  cd "$srcdir/cadence/frontend"
+  npm ci
+  npm run tauri build -- --no-bundle --config src-tauri/tauri.release.conf.json
+}
+
+package() {
+  local _root="$srcdir/cadence"
+
+  install -Dm755 "$_root/frontend/src-tauri/target/release/cadence-desktop" \
+    "$pkgdir/usr/bin/cadence-desktop"
+
+  local _sidecar
+  _sidecar="$(ls "$_root/frontend/src-tauri/binaries"/cadence-backend-* | head -n 1)"
+  install -Dm755 "$_sidecar" "$pkgdir/usr/bin/cadence-backend"
+
+  install -Dm644 "$srcdir/cadence.desktop" \
+    "$pkgdir/usr/share/applications/cadence.desktop"
+
+  install -Dm644 "$_root/frontend/src-tauri/icons/32x32.png" \
+    "$pkgdir/usr/share/icons/hicolor/32x32/apps/cadence.png"
+  install -Dm644 "$_root/frontend/src-tauri/icons/128x128.png" \
+    "$pkgdir/usr/share/icons/hicolor/128x128/apps/cadence.png"
+  install -Dm644 "$_root/frontend/src-tauri/icons/128x128@2x.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/cadence.png"
+
+  install -Dm644 "$_root/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -30,11 +30,14 @@ Cadence runs without API keys. On first start, it seeds four engineering meeting
 
 ### Standalone desktop installers (Windows, macOS, Linux)
 
-Download the pre-built executable for your OS from [GitHub Releases](https://github.com/piyush97/cadence-meeting-intelligence/releases). Each installer bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or terminal needed:
+Download the installer for your OS from [GitHub Releases](https://github.com/piyush97/cadence-meeting-intelligence/releases). Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine, so no Python, Node.js, or terminal setup is needed.
 
-- **Windows:** `.exe` (NSIS setup) or `.msi`
-- **macOS:** `.dmg` disk image
-- **Linux:** `.AppImage` portable executable or `.deb` package
+- **Windows:** run the `.exe` NSIS installer (or the `.msi` package)
+- **macOS:** open the `.dmg` disk image and drag Cadence to Applications
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./Cadence_*.deb`
+- **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./Cadence-*.rpm`
+- **Universal Linux (`.AppImage`):** `chmod +x Cadence_*.AppImage && ./Cadence_*.AppImage`
+- **Arch Linux (`.pkg.tar.zst`):** `sudo pacman -U cadence-*.pkg.tar.zst` (or build directly from [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD) via `cd packaging/arch && makepkg -si`)
 
 To run from source instead, clone the repository:
 
@@ -90,7 +93,7 @@ npm install
 npm run tauri:dev
 ```
 
-To build a self-contained installer with the bundled backend sidecar for your current OS (`.AppImage`/`.deb` on Linux, `.dmg` on macOS, `.msi`/`.exe` on Windows):
+To build a self-contained installer with the bundled backend sidecar for your current OS (`.AppImage`, `.deb`, `.rpm`, or `.pkg.tar.zst` on Linux; `.dmg` on macOS; `.msi`/`.exe` on Windows):
 
 ```bash
 python3 scripts/build-sidecar.py

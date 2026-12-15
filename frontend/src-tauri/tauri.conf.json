@@ -28,8 +28,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "Cross-platform Meeting Intelligence System",
+    "longDescription": "Cadence parses meeting transcripts and audio, extracts decisions and action items, and answers cross-meeting questions with clickable timestamp citations and a live RAG trace inspector.",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",

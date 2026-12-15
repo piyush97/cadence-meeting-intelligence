@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            bundles: deb,appimage
+            bundles: deb,appimage,rpm
             python_cmd: python3
           - os: macos-latest
             bundles: dmg
@@ -30,11 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux WebKit & AppImage dependencies
+      - name: Install Linux WebKit, AppImage, and RPM dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libssl-dev rpm
 
       - uses: actions/setup-node@v4
         with:
@@ -71,11 +71,49 @@ jobs:
           releaseBody: |
             Standalone cross-platform desktop installers for Cadence Meeting Intelligence.
 
-            Each installer bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node, or API keys required to launch and use.
+            Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or API keys required to launch and use.
 
-            - **Windows:** `.exe` (NSIS setup) or `.msi` installer
+            - **Windows:** `.exe` (NSIS setup) and `.msi` installer
             - **macOS:** `.dmg` disk image
-            - **Linux:** `.AppImage` portable executable or `.deb` package
+            - **Debian / Ubuntu:** `.deb` package
+            - **Fedora / RHEL / openSUSE:** `.rpm` package
+            - **Universal Linux:** `.AppImage` portable executable
+            - **Arch Linux:** `.pkg.tar.zst` package (`pacman -U`) and `PKGBUILD`
           releaseDraft: false
           prerelease: false
           args: --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
+
+  build-arch:
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+
+    steps:
+      - name: Install Arch Linux build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel webkit2gtk-4.1 gtk3 librsvg nodejs npm rust uv python github-cli
+
+      - uses: actions/checkout@v4
+
+      - name: Build Arch Linux .pkg.tar.zst package
+        run: |
+          useradd -m -s /bin/bash builder
+          cp -a "$GITHUB_WORKSPACE" /home/builder/src
+          chown -R builder:builder /home/builder/src
+          su - builder -c 'cd /home/builder/src/packaging/arch && CADENCE_SRC_DIR=/home/builder/src makepkg -f --noconfirm'
+          tar --zstd -tf /home/builder/src/packaging/arch/cadence-*.pkg.tar.zst
+
+      - name: Upload Arch Linux package to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v$(node -p "require('./frontend/package.json').version")"
+          fi
+          gh release upload "$TAG" \
+            /home/builder/src/packaging/arch/cadence-*.pkg.tar.zst \
+            packaging/arch/PKGBUILD \
+            --repo "${{ github.repository }}" \
+            --clobber
