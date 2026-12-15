@@ -19,6 +19,12 @@ frontend/.vite/
 # Rust / Tauri
 frontend/src-tauri/target/
 frontend/src-tauri/gen/
+frontend/src-tauri/binaries/
+
+# PyInstaller sidecar build outputs
+backend/build/
+backend/dist/
+backend/*.spec
 
 # Env & local state
 .env
