@@ -14,6 +14,7 @@ interface SidebarProps {
   hasConversation?: boolean;
   health: HealthInfo | null;
   runtime: DesktopRuntimeInfo;
+  onOpenProviderSettings?: () => void;
 }
 
 export function Sidebar({
@@ -26,6 +27,7 @@ export function Sidebar({
   hasConversation = false,
   health,
   runtime,
+  onOpenProviderSettings,
 }: SidebarProps) {
   const [filterText, setFilterText] = useState('');
 
@@ -165,20 +167,27 @@ export function Sidebar({
         )}
       </div>
 
-      <div
-        className="px-3.5 py-2.5 border-t text-[12px] flex items-center justify-between gap-2"
+      <button
+        type="button"
+        onClick={onOpenProviderSettings}
+        title="Configure AI provider & API keys"
+        className="w-full px-3.5 py-2.5 border-t text-[12px] flex items-center justify-between gap-2 text-left press-scale"
         style={{
           borderColor: 'var(--border-hairline)',
           color: 'var(--ink-muted)',
         }}
       >
         <span className="truncate font-mono-tabular">
-          {health ? health.llm_model : 'Connecting…'}
+          {health
+            ? health.provider_mode === 'local'
+              ? 'Local · Add AI keys'
+              : `${health.llm_provider} · ${health.llm_model}`
+            : 'Connecting…'}
         </span>
         <span className="shrink-0">
           {runtime.platform === 'tauri-rust' ? 'Desktop' : 'Web'}
         </span>
-      </div>
+      </button>
     </aside>
   );
 }

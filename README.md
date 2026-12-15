@@ -2,7 +2,7 @@
 
 Cadence is an open-source meeting intelligence app (Option 3). The backend runs on FastAPI and SQLite (`FTS5` plus stored float32 vectors), the web UI uses React, TypeScript, and Tailwind CSS, and an optional Rust Tauri v2 shell packages the same interface for Linux, macOS, and Windows.
 
-Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`) or audio recordings (`.mp3`, `.wav`, `.m4a`, `.webm`). Cadence parses speaker turns, extracts decisions and action items, answers questions across meetings with clickable timestamp citations, and shows retrieval scores, token budgets, and guardrail checks inside the app.
+Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`), record meetings directly inside the app via microphone, or upload audio recordings (`.mp3`, `.wav`, `.m4a`, `.mp4`, `.webm`). Cadence parses speaker turns, extracts decisions and action items, answers questions across meetings with clickable timestamp citations, and lets you plug in your own OpenAI-compatible or Anthropic-compatible backend URLs and keys (OpenAI, Anthropic, OpenRouter, CLIProxyAPI, Gemini, Ollama, or custom endpoints) straight from Settings.
 
 ![Cadence Walkthrough](docs/screenshots/walkthrough.gif)
 
@@ -33,7 +33,8 @@ Cadence runs without API keys. On first start, it seeds four engineering meeting
 Download the installer for your OS from [GitHub Releases](https://github.com/piyush97/cadence-meeting-intelligence/releases). Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine, so no Python, Node.js, or terminal setup is needed.
 
 - **Windows:** run the `.exe` NSIS installer (or the `.msi` package)
-- **macOS:** open the `.dmg` disk image and drag Cadence to Applications
+- **macOS (Apple Silicon):** open `Cadence_*_aarch64.dmg` and drag Cadence to Applications
+- **macOS (Intel):** open `Cadence_*_x64.dmg` and drag Cadence to Applications
 - **Debian / Ubuntu (`.deb`):** `sudo apt install ./Cadence_*.deb`
 - **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./Cadence-*.rpm`
 - **Universal Linux (`.AppImage`):** `chmod +x Cadence_*.AppImage && ./Cadence_*.AppImage`
@@ -100,7 +101,11 @@ python3 scripts/build-sidecar.py
 cd frontend && npm run tauri:build -- --config src-tauri/tauri.release.conf.json
 ```
 
-### Configuring AI providers (`.env`)
+### Configuring AI providers (In-App BYOK or `.env`)
+
+Click **Settings -> AI Connections** inside Cadence (desktop or web) to bring your own keys and endpoints without editing config files — presets include **Local (Offline)**, **OpenAI**, **Anthropic**, **OpenRouter**, **CLIProxyAPI**, **Google Gemini**, **Ollama**, and **Custom** (both OpenAI-compatible `/chat/completions` and Anthropic-compatible `/v1/messages`). You can test connections, fetch available models from your endpoint, and configure **Audio Transcription** (Whisper-compatible or Gemini) and **Embeddings** independently.
+
+For environment-variable defaults via `.env`:
 
 | Mode | Environment variables | Notes |
 | :--- | :--- | :--- |

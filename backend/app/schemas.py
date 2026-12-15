@@ -206,3 +206,123 @@ class MetricsOut(BaseModel):
     abstention_rate: float
     guardrail_blocks: int
     avg_citations_per_answer: float
+
+
+ProviderProtocol = Literal["local", "openai", "anthropic", "gemini"]
+EmbeddingMode = Literal["local", "same_as_chat", "openai", "gemini"]
+TranscriptionMode = Literal["none", "same_as_chat", "openai", "gemini"]
+
+
+class ProviderPresetOut(BaseModel):
+    id: str
+    label: str
+    protocol: ProviderProtocol
+    default_base_url: str
+    default_model: str
+    supports_protocol_switch: bool = False
+    supports_embeddings: bool = False
+    supports_transcription: bool = False
+    requires_api_key: bool = True
+    notes: str = ""
+
+
+class ChatProviderSettingsOut(BaseModel):
+    preset: str
+    protocol: ProviderProtocol
+    base_url: str
+    model: str
+    has_api_key: bool
+    api_key_preview: str
+
+
+class EmbeddingProviderSettingsOut(BaseModel):
+    mode: EmbeddingMode
+    base_url: str
+    model: str
+    has_api_key: bool
+    api_key_preview: str
+    effective_provider: str
+    effective_model: str
+
+
+class TranscriptionProviderSettingsOut(BaseModel):
+    mode: TranscriptionMode
+    base_url: str
+    model: str
+    has_api_key: bool
+    api_key_preview: str
+    effective_provider: str | None
+    effective_model: str | None
+
+
+class ProviderSettingsOut(BaseModel):
+    chat: ChatProviderSettingsOut
+    embeddings: EmbeddingProviderSettingsOut
+    transcription: TranscriptionProviderSettingsOut
+    presets: list[ProviderPresetOut]
+
+
+class ChatProviderUpdateIn(BaseModel):
+    preset: str = "local"
+    protocol: ProviderProtocol = "local"
+    base_url: str = ""
+    api_key: str | None = None
+    clear_api_key: bool = False
+    model: str = ""
+
+
+class EmbeddingProviderUpdateIn(BaseModel):
+    mode: EmbeddingMode = "local"
+    base_url: str = ""
+    api_key: str | None = None
+    clear_api_key: bool = False
+    model: str = ""
+
+
+class TranscriptionProviderUpdateIn(BaseModel):
+    mode: TranscriptionMode = "none"
+    base_url: str = ""
+    api_key: str | None = None
+    clear_api_key: bool = False
+    model: str = ""
+
+
+class ProviderSettingsUpdateRequest(BaseModel):
+    chat: ChatProviderUpdateIn | None = None
+    embeddings: EmbeddingProviderUpdateIn | None = None
+    transcription: TranscriptionProviderUpdateIn | None = None
+
+
+class ProviderSettingsSaveResponse(BaseModel):
+    settings: ProviderSettingsOut
+    reembedded_chunks: int = 0
+    warning: str | None = None
+
+
+class ProviderTestRequest(BaseModel):
+    target: Literal["chat", "embeddings", "transcription"] = "chat"
+    chat: ChatProviderUpdateIn | None = None
+    embeddings: EmbeddingProviderUpdateIn | None = None
+    transcription: TranscriptionProviderUpdateIn | None = None
+
+
+class ProviderTestResponse(BaseModel):
+    ok: bool
+    target: str
+    latency_ms: float
+    provider: str
+    model: str
+    message: str
+
+
+class ProviderModelsRequest(BaseModel):
+    protocol: ProviderProtocol
+    base_url: str = ""
+    api_key: str | None = None
+    section: Literal["chat", "embeddings", "transcription"] = "chat"
+
+
+class ProviderModelsResponse(BaseModel):
+    ok: bool
+    models: list[str] = Field(default_factory=list)
+    error: str | None = None

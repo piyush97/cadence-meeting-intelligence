@@ -18,6 +18,9 @@ on:
         type: choice
         options:
           - all
+          - macos-both
+          - macos-arm64
+          - macos-intel
           - macos-arch
 
 permissions:
@@ -73,7 +76,8 @@ jobs:
                   "Each package bundles the React UI, Rust Tauri v2 shell, and self-contained FastAPI + SQLite RAG engine — no Python, Node.js, or API keys required to launch and use.",
                   "",
                   "- **Windows:** `.exe` (NSIS setup) and `.msi` installer",
-                  "- **macOS:** `.dmg` disk image",
+                  "- **macOS (Apple Silicon):** `_aarch64.dmg` disk image",
+                  "- **macOS (Intel):** `_x64.dmg` disk image",
                   "- **Debian / Ubuntu:** `.deb` package",
                   "- **Fedora / RHEL / openSUSE:** `.rpm` package",
                   "- **Universal Linux:** `.AppImage` portable executable",
@@ -90,11 +94,19 @@ jobs:
                   check=True,
               )
 
-          if event_name == "workflow_dispatch" and input_targets == "macos-arch":
+          if event_name == "workflow_dispatch" and input_targets == "macos-arm64":
+              matrix = [{"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"}]
+          elif event_name == "workflow_dispatch" and input_targets == "macos-intel":
               matrix = [{"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"}]
+          elif event_name == "workflow_dispatch" and input_targets in ("macos-both", "macos-arch"):
+              matrix = [
+                  {"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"},
+                  {"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"},
+              ]
           else:
               matrix = [
                   {"os": "ubuntu-latest", "bundles": "deb,appimage,rpm", "python_cmd": "python3"},
+                  {"os": "macos-14", "bundles": "dmg", "python_cmd": "python3"},
                   {"os": "macos-15-intel", "bundles": "dmg", "python_cmd": "python3"},
                   {"os": "windows-latest", "bundles": "nsis,msi", "python_cmd": "python"},
               ]
@@ -141,6 +153,9 @@ jobs:
       - name: Build bundled backend sidecar
         run: ${{ matrix.python_cmd }} scripts/build-sidecar.py
 
+      - name: Smoke test bundled backend sidecar
+        run: ${{ matrix.python_cmd }} scripts/smoke-sidecar.py
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -160,6 +175,7 @@ jobs:
 
   build-arch:
     needs: prepare-release
+    if: github.event_name != 'workflow_dispatch' || inputs.targets == 'all' || inputs.targets == 'macos-arch'
     runs-on: ubuntu-latest
     container: archlinux:base-devel
 

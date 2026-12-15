@@ -122,6 +122,22 @@ dialog:modal {
   margin: auto;
 }
 
+dialog.settings-dialog:modal {
+  max-width: min(680px, calc(100vw - 2rem));
+  max-height: min(88vh, 860px);
+}
+
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--accent-blue);
+}
+
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
