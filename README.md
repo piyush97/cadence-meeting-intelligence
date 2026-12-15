@@ -213,7 +213,7 @@ Run the full check suite locally with no API keys required:
 # 1. Backend lint (Ruff)
 cd backend && uv run ruff check app tests evals
 
-# 2. Unit & FastAPI integration tests (12 tests)
+# 2. Unit & FastAPI integration tests (13 tests)
 cd backend && uv run pytest -v
 
 # 3. Automated 12-case RAG evaluation harness
@@ -222,12 +222,22 @@ cd backend && uv run python evals/run_eval.py
 # 4. Frontend TypeScript + Vite production build
 cd frontend && npm run build
 
-# 5. Rust Tauri v2 desktop crate check
-cd frontend/src-tauri && cargo check
+# 5. Rust Tauri v2 desktop crate check & clippy
+cd frontend/src-tauri && cargo check && cargo clippy --all-targets -- -D warnings
 
 # 6. Docker Compose config validation
 docker compose config -q
 ```
+
+### CI/CD and Container Registry
+
+GitHub Actions automates validation, container publishing, and installer builds across three workflows:
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — Ruff lint, 13 pytest tests, the 12-case local RAG eval gate, frontend `tsc -b && vite build`, Rust `cargo check` + `cargo clippy -D warnings`, and a live `docker compose up -d --build` smoke test.
+- **CD ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)):** Runs on merges to `main` and version tags (`v*`) — gates on tests and evals, then publishes `ghcr.io/<owner>/cadence-backend` and `ghcr.io/<owner>/cadence-frontend` container images to GitHub Container Registry (and triggers `secrets.DEPLOY_WEBHOOK_URL` if configured).
+- **Desktop Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Builds bundled installers on `v*` tags across Windows, macOS, Debian, Fedora/RHEL, AppImage, and Arch Linux.
+
+For the full production hardening verification and multi-tenant launch checklist, see [`docs/production-readiness.md`](docs/production-readiness.md).
 
 ---
 
@@ -244,7 +254,7 @@ docker compose config -q
 
 What I enforced:
 - Strict TypeScript (`tsc -b`), Pydantic v2 schemas, `Annotated` FastAPI dependencies, and Ruff (`E, F, I, UP, B`) with zero lint errors.
-- 12 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, and the full HTTP lifecycle, plus the 12-case RAG eval harness and GitHub Actions CI.
+- 13 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, CORS/request-ID headers, and the full HTTP lifecycle, plus the 12-case RAG eval harness and GitHub Actions CI/CD.
 - Native `<dialog>` modals (`showModal()`, `closedby="any"` with a pointer-bounds fallback, `overscroll-behavior: contain`), IME-safe `Enter` submission in chat, system/light/dark `color-scheme` support, and visible `:focus-visible` focus rings.
 - Multi-stage Nginx frontend build and a Python 3.12 `uv` backend image with `ffmpeg` and container healthchecks.
 
@@ -252,7 +262,7 @@ What I skipped for time and scope:
 - User accounts, OIDC auth, and multi-tenant workspaces (assumes a single local workspace).
 - Token-by-token SSE streaming on `/api/chat` (returns the full answer once citation verification finishes).
 - Automated Playwright/Vitest UI test suites (verified via `tsc -b`, `vite build`, and headless Chromium console and interaction checks).
-- Bundling the Python backend as a Tauri sidecar binary (the desktop app currently points at a local or remote Cadence API URL).
+- Multi-tenancy and cloud Postgres storage for standalone desktop builds (currently designed around SQLite WAL for single-workspace speed).
 
 ---
 
@@ -273,6 +283,6 @@ What I avoid with AI assistants:
 
 ## What I would build next
 
-1. **Tauri sidecar backend.** Package the FastAPI server (or move local retrieval and embedding into Rust) so the `.AppImage`, `.dmg`, and `.msi` desktop builds launch in one click without starting `uvicorn` separately.
-2. **Offline speaker diarization for audio.** Combine local `whisper.cpp` with speaker diarization (`pyannote-audio`) so uploaded recordings run completely offline and attribute turns to individual voices.
-3. **Streaming answers and live-LLM evals.** Stream tokens over SSE while buffering citation verification, and expand `evals/run_eval.py` to 50+ multi-meeting queries with LLM-as-judge faithfulness scoring.
+1. **Offline speaker diarization for audio.** Combine local `whisper.cpp` with speaker diarization (`pyannote-audio`) so uploaded recordings run completely offline and attribute turns to individual voices.
+2. **Streaming answers and live-LLM evals.** Stream tokens over SSE while buffering citation verification, and expand `evals/run_eval.py` to 50+ multi-meeting queries with LLM-as-judge faithfulness scoring.
+3. **Cloud Postgres + OIDC multi-tenancy.** Migrate SQLite WAL/FTS5 to `pgvector` + `tsvector` with workspace isolation as outlined in [`docs/production-cloud.md`](docs/production-cloud.md).
