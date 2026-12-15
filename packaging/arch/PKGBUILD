@@ -7,7 +7,10 @@ arch=('x86_64')
 url="https://github.com/piyush97/cadence-meeting-intelligence"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
-optdepends=('ffmpeg: audio file transcription support')
+optdepends=(
+  'ffmpeg: audio file transcription support'
+  'libayatana-appindicator: system tray icon support'
+)
 makedepends=('rust' 'cargo' 'nodejs' 'npm' 'python' 'uv' 'webkit2gtk-4.1' 'gtk3' 'librsvg')
 # Stripping corrupts the PyInstaller --onefile archive appended to cadence-backend.
 options=('!strip' '!debug')

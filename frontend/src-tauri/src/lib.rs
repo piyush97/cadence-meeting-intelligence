@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
+
+mod desktop;
 
 const MAX_TRANSCRIPT_BYTES: u64 = 5 * 1024 * 1024;
 const ALLOWED_EXTENSIONS: &[&str] = &["txt", "vtt", "srt", "md"];
@@ -432,28 +434,68 @@ fn read_transcript_file(path: String) -> Result<LocalTranscriptFile, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if desktop::try_handle_cli_trigger() {
+        return;
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(desktop::build_shortcut_plugin())
         .manage(SidecarState(Mutex::new(SidecarInner::default())))
+        .manage(desktop::DesktopState::new())
         .setup(|app| {
             let inner = start_sidecar_if_needed(app.handle());
             if let Ok(mut guard) = app.state::<SidecarState>().0.lock() {
                 *guard = inner;
             }
+            desktop::setup_tray(app.handle());
+            desktop::apply_shortcuts(app.handle());
+            desktop::start_control_server(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label();
+                if label == "pill"
+                    || label == "launcher"
+                    || desktop::should_close_to_tray(window.app_handle())
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
             check_backend_health,
             get_sidecar_status,
             restart_sidecar,
-            read_transcript_file
+            read_transcript_file,
+            desktop::get_desktop_status,
+            desktop::update_desktop_settings,
+            desktop::trigger_record_toggle_cmd,
+            desktop::open_launcher_cmd,
+            desktop::consume_pending_pill_action,
+            desktop::consume_pending_launcher_mode,
+            desktop::hide_named_window,
+            desktop::show_main_window_cmd,
+            desktop::copy_to_clipboard,
+            desktop::emit_meeting_indexed,
+            desktop::emit_open_citation,
+            desktop::quit_app
         ])
         .build(tauri::generate_context!())
         .expect("error while building Cadence desktop application");
 
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            if desktop::should_close_to_tray(app_handle) {
+                api.prevent_exit();
+            }
+        }
+        tauri::RunEvent::Exit => {
+            desktop::cleanup_control_file();
             if let Ok(mut guard) = app_handle.state::<SidecarState>().0.lock() {
                 if let Some(mut child) = guard.child.take() {
                     let _ = child.kill();
@@ -461,5 +503,6 @@ pub fn run() {
                 }
             }
         }
+        _ => {}
     });
 }
