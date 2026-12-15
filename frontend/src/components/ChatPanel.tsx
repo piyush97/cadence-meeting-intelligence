@@ -403,7 +403,7 @@ export function ChatPanel({
                     id="scope-meeting-select"
                     value={scopeMeetingId || ''}
                     onChange={(e) => onScopeMeetingChange(e.target.value || null)}
-                    className="appearance-none pl-3 pr-7 py-1 rounded-full text-[12px] font-semibold cursor-pointer border-0 outline-none"
+                    className="appearance-none max-w-[185px] truncate pl-3 pr-7 py-1 rounded-full text-[12px] font-semibold cursor-pointer border-0 outline-none"
                     style={{
                       backgroundColor: scopeMeetingId
                         ? 'var(--accent-blue-soft)'
