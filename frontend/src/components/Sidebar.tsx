@@ -14,9 +14,6 @@ interface SidebarProps {
   hasConversation?: boolean;
   health: HealthInfo | null;
   runtime: DesktopRuntimeInfo;
-  // Temporary optional props until App.tsx is rewired in Task 5
-  selectedSpeaker?: string | null;
-  onSelectSpeaker?: (speaker: string | null) => void;
 }
 
 export function Sidebar({

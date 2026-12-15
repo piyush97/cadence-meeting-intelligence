@@ -24,11 +24,6 @@ interface ChatPanelProps {
   onClickCitation: (citation: Citation) => void;
   onInspectTrace: (trace: QueryTrace) => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
-  // Temporary optional compatibility props until Task 5 rewires App.tsx
-  scopeMode?: 'all' | 'current';
-  onScopeChange?: (mode: 'all' | 'current') => void;
-  selectedMeeting?: MeetingSummary | null;
-  onClearSpeaker?: () => void;
 }
 
 const STARTER_PROMPTS = [

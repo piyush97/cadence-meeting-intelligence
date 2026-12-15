@@ -1,21 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AudioWaveform,
-  ListChecks,
-  MessageSquareText,
   Moon,
-  PieChart,
+  PanelLeft,
   Plus,
   Settings,
   Sun,
 } from 'lucide-react';
 import { ChatPanel } from './components/ChatPanel';
-import { InsightsPanel } from './components/InsightsPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { SourceSheet, type SheetTab } from './components/SourceSheet';
 import { TraceInspector } from './components/TraceInspector';
-import { TranscriptView } from './components/TranscriptView';
 import { UploadModal } from './components/UploadModal';
 import {
   deleteMeeting,
@@ -26,7 +23,6 @@ import {
   patchActionItemStatus,
   sendChatQuery,
 } from './lib/api';
-import { formatDuration } from './lib/format';
 import { getRuntimeInfo, type DesktopRuntimeInfo } from './lib/platform';
 import {
   getEffectiveTheme,
@@ -44,19 +40,22 @@ import type {
   QueryTrace,
 } from './types/api';
 
-type CenterTab = 'transcript' | 'actions' | 'overview';
-
 export function App() {
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
-  const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
-  const [meetingDetail, setMeetingDetail] = useState<MeetingDetail | null>(null);
-  const [centerTab, setCenterTab] = useState<CenterTab>('transcript');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 : false,
+  );
+
+  const [sheetMeetingId, setSheetMeetingId] = useState<string | null>(null);
+  const [sheetMeetingDetail, setSheetMeetingDetail] = useState<MeetingDetail | null>(null);
+  const [sheetTab, setSheetTab] = useState<SheetTab>('transcript');
   const [highlightedUtteranceId, setHighlightedUtteranceId] = useState<string | null>(null);
+
+  const [scopeMeetingId, setScopeMeetingId] = useState<string | null>(null);
   const [selectedSpeaker, setSelectedSpeaker] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [scopeMode, setScopeMode] = useState<'all' | 'current'>('all');
   const [chatLoading, setChatLoading] = useState(false);
 
   const [recentTraces, setRecentTraces] = useState<QueryTrace[]>([]);
@@ -75,6 +74,14 @@ export function App() {
     version: '0.1.0',
   });
 
+  const askInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const allSpeakers = useMemo(() => {
+    const set = new Set<string>();
+    meetings.forEach((m) => m.speakers.forEach((s) => set.add(s)));
+    return Array.from(set).sort();
+  }, [meetings]);
+
   const loadWorkspace = useCallback(async () => {
     try {
       setErrorBanner(null);
@@ -89,10 +96,6 @@ export function App() {
       if (traces.length > 0 && !activeTrace) {
         setActiveTrace(traces[0]);
       }
-      setSelectedMeetingId((prev) => {
-        if (prev && list.some((m) => m.id === prev)) return prev;
-        return list[0]?.id ?? null;
-      });
     } catch (err) {
       setErrorBanner(
         err instanceof Error
@@ -117,36 +120,77 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
+  // Global keyboard shortcuts: Cmd/Ctrl+B (rail), Cmd/Ctrl+K or / (focus Ask), Esc (close sheet/drawer)
   useEffect(() => {
-    if (!selectedMeetingId) {
-      setMeetingDetail(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        askInputRef.current?.focus();
+        return;
+      }
+      if (e.key === '/' && !inInput && !uploadOpen && !settingsOpen) {
+        e.preventDefault();
+        askInputRef.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape' && !uploadOpen && !settingsOpen) {
+        if (traceDrawerOpen) {
+          setTraceDrawerOpen(false);
+        } else if (sheetMeetingId) {
+          setSheetMeetingId(null);
+          setSheetMeetingDetail(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [uploadOpen, settingsOpen, traceDrawerOpen, sheetMeetingId]);
+
+  useEffect(() => {
+    if (!sheetMeetingId) {
+      setSheetMeetingDetail(null);
       return;
     }
     let cancelled = false;
-    fetchMeetingDetail(selectedMeetingId)
+    fetchMeetingDetail(sheetMeetingId)
       .then((detail) => {
-        if (!cancelled) setMeetingDetail(detail);
+        if (!cancelled) setSheetMeetingDetail(detail);
       })
       .catch(() => {
-        if (!cancelled) setMeetingDetail(null);
+        if (!cancelled) setSheetMeetingDetail(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedMeetingId]);
+  }, [sheetMeetingId]);
 
-  const handleSelectMeeting = (id: string) => {
-    setSelectedMeetingId(id);
+  const handleOpenMeeting = (id: string) => {
+    setSheetMeetingId(id);
+    setSheetTab('transcript');
     setHighlightedUtteranceId(null);
   };
 
   const handleDeleteMeeting = async (id: string) => {
     try {
       await deleteMeeting(id);
-      const next = meetings.filter((m) => m.id !== id);
-      setMeetings(next);
-      if (selectedMeetingId === id) {
-        setSelectedMeetingId(next[0]?.id ?? null);
+      setMeetings((prev) => prev.filter((m) => m.id !== id));
+      if (sheetMeetingId === id) {
+        setSheetMeetingId(null);
+        setSheetMeetingDetail(null);
+      }
+      if (scopeMeetingId === id) {
+        setScopeMeetingId(null);
       }
       void fetchHealth().then(setHealth).catch(() => undefined);
     } catch (err) {
@@ -155,17 +199,17 @@ export function App() {
   };
 
   const handleJumpToUtterance = (utteranceId: string) => {
-    setCenterTab('transcript');
+    setSheetTab('transcript');
     setHighlightedUtteranceId(null);
     requestAnimationFrame(() => setHighlightedUtteranceId(utteranceId));
   };
 
   const handleClickCitation = async (citation: Citation) => {
-    setCenterTab('transcript');
-    if (citation.meeting_id !== selectedMeetingId) {
-      setSelectedMeetingId(citation.meeting_id);
+    setSheetTab('transcript');
+    if (citation.meeting_id !== sheetMeetingId) {
+      setSheetMeetingId(citation.meeting_id);
       const detail = await fetchMeetingDetail(citation.meeting_id).catch(() => null);
-      if (detail) setMeetingDetail(detail);
+      if (detail) setSheetMeetingDetail(detail);
     }
     setHighlightedUtteranceId(null);
     requestAnimationFrame(() => {
@@ -177,7 +221,7 @@ export function App() {
     const nextStatus = item.status === 'done' ? 'open' : 'done';
     try {
       const updated = await patchActionItemStatus(item.id, nextStatus);
-      setMeetingDetail((prev) =>
+      setSheetMeetingDetail((prev) =>
         prev
           ? {
               ...prev,
@@ -219,7 +263,7 @@ export function App() {
       const resp = await sendChatQuery({
         query,
         conversationId,
-        meetingIds: scopeMode === 'current' && selectedMeetingId ? [selectedMeetingId] : null,
+        meetingIds: scopeMeetingId ? [scopeMeetingId] : null,
         speaker: selectedSpeaker,
       });
       setConversationId(resp.conversation_id);
@@ -244,73 +288,64 @@ export function App() {
 
   const handleIngested = (created: MeetingDetail) => {
     setMeetings((prev) => [created, ...prev]);
-    setSelectedMeetingId(created.id);
-    setMeetingDetail(created);
-    setCenterTab('transcript');
+    setSheetMeetingId(created.id);
+    setSheetMeetingDetail(created);
+    setSheetTab('transcript');
     void fetchHealth().then(setHealth).catch(() => undefined);
   };
 
-  const selectedSummary = meetings.find((m) => m.id === selectedMeetingId) || null;
+  const handleAskAboutMeeting = (meetingId: string) => {
+    setScopeMeetingId(meetingId);
+    askInputRef.current?.focus();
+  };
+
+  const handleNewChat = () => {
+    setMessages([]);
+    setConversationId(null);
+    askInputRef.current?.focus();
+  };
+
   const effectiveTheme = getEffectiveTheme(schemePref);
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className="h-screen flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+      {/* Slim 52px frosted sub-nav bar (DESIGN.md sub-nav-frosted) */}
       <header
-        className="h-14 shrink-0 px-4 border-b flex items-center justify-between gap-4"
-        style={{
-          borderColor: 'var(--border-subtle)',
-          backgroundColor: 'var(--bg-surface)',
-        }}
+        className="h-[52px] shrink-0 px-4 border-b frosted-bar flex items-center justify-between gap-4 z-20"
+        style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
-            style={{ backgroundColor: 'var(--accent-cobalt)' }}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            aria-label={sidebarCollapsed ? 'Show meetings sidebar' : 'Hide meetings sidebar'}
+            title="Toggle meetings rail (Ctrl/Cmd+B)"
+            className="w-8 h-8 rounded-[8px] flex items-center justify-center press-scale"
+            style={{ color: 'var(--ink-secondary)' }}
           >
-            <AudioWaveform className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[15px] font-bold tracking-tight">Cadence</span>
-              <span
-                className="text-xs px-2 py-0.5 rounded-md border hidden sm:inline-block"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-canvas)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                Meeting intelligence
-              </span>
-            </div>
+            <PanelLeft className="w-[18px] h-[18px]" />
+          </button>
+
+          <div className="flex items-center gap-2">
+            <AudioWaveform className="w-[18px] h-[18px]" style={{ color: 'var(--accent-blue)' }} />
+            <span className="text-[17px] font-semibold font-display-tight">Cadence</span>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setUploadOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white"
-            style={{ backgroundColor: 'var(--accent-cobalt)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Ingest transcript / audio
-          </button>
-
-          <button
-            type="button"
             onClick={() => setTraceDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[13px] press-scale"
             style={{
-              borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-canvas)',
-              color: 'var(--ink-primary)',
+              color: 'var(--ink-secondary)',
             }}
           >
-            <Activity className="w-3.5 h-3.5" style={{ color: 'var(--accent-cobalt)' }} />
-            <span>RAG trace</span>
+            <Activity className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} />
+            <span>Trace</span>
             {activeTrace && (
-              <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <span className="font-mono-tabular text-[12px]" style={{ color: 'var(--ink-muted)' }}>
                 {activeTrace.latencies.total_ms.toFixed(0)} ms
               </span>
             )}
@@ -318,34 +353,32 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setUploadOpen(true)}
+            className="inline-flex items-center gap-1 h-8 px-4 rounded-full text-[13px] font-semibold text-white press-scale"
+            style={{ backgroundColor: 'var(--accent-blue)' }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add meeting
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSchemePref(toggleTwoStateColorScheme())}
             aria-label={effectiveTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             title={effectiveTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="p-2 rounded-lg border"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-canvas)',
-              color: 'var(--ink-secondary)',
-            }}
+            className="w-8 h-8 rounded-full flex items-center justify-center press-scale"
+            style={{ color: 'var(--ink-secondary)' }}
           >
-            {effectiveTheme === 'dark' ? (
-              <Sun className="w-4 h-4" />
-            ) : (
-              <Moon className="w-4 h-4" />
-            )}
+            {effectiveTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Workspace settings"
-            title="Workspace settings"
-            className="p-2 rounded-lg border"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-canvas)',
-              color: 'var(--ink-secondary)',
-            }}
+            aria-label="Settings"
+            title="Settings"
+            className="w-8 h-8 rounded-full flex items-center justify-center press-scale"
+            style={{ color: 'var(--ink-secondary)' }}
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -354,11 +387,11 @@ export function App() {
 
       {errorBanner && (
         <div
-          className="px-4 py-2 text-xs border-b flex items-center justify-between"
+          className="px-5 py-2 text-[13px] border-b flex items-center justify-between"
           style={{
-            borderColor: 'var(--accent-rose)',
-            backgroundColor: 'var(--accent-rose-soft)',
-            color: 'var(--accent-rose)',
+            borderColor: 'var(--border-hairline)',
+            backgroundColor: 'var(--accent-danger-soft)',
+            color: 'var(--accent-danger)',
           }}
         >
           <span>{errorBanner}</span>
@@ -368,143 +401,50 @@ export function App() {
         </div>
       )}
 
-      <main className="flex-1 flex min-h-0 overflow-hidden">
+      <main className="flex-1 flex min-h-0 overflow-hidden relative">
         <Sidebar
+          collapsed={sidebarCollapsed}
           meetings={meetings}
-          selectedMeetingId={selectedMeetingId}
-          onSelectMeeting={handleSelectMeeting}
+          selectedMeetingId={sheetMeetingId}
+          onSelectMeeting={handleOpenMeeting}
           onDeleteMeeting={(id) => void handleDeleteMeeting(id)}
-          selectedSpeaker={selectedSpeaker}
-          onSelectSpeaker={setSelectedSpeaker}
+          onNewChat={handleNewChat}
+          hasConversation={messages.length > 0}
           health={health}
           runtime={runtime}
         />
 
-        <section
-          aria-label="Meeting transcript and intelligence workspace"
-          className="flex-1 flex flex-col min-w-0 overflow-hidden"
-          style={{ backgroundColor: 'var(--bg-surface)' }}
-        >
-          {!meetingDetail ? (
-            <div
-              className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              <p className="text-sm m-0">Select a meeting from the left rail or ingest a new transcript.</p>
-              <button
-                type="button"
-                onClick={() => setUploadOpen(true)}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white"
-                style={{ backgroundColor: 'var(--accent-cobalt)' }}
-              >
-                Ingest meeting
-              </button>
-            </div>
-          ) : (
-            <>
-              <div
-                className="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-3"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="min-w-0">
-                  <h1 className="text-base font-bold m-0 truncate">{meetingDetail.title}</h1>
-                  <div
-                    className="mt-1 flex items-center gap-3 text-xs font-mono-tabular"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <span>{meetingDetail.meeting_date}</span>
-                    <span>·</span>
-                    <span>{formatDuration(meetingDetail.duration_sec)}</span>
-                    <span>·</span>
-                    <span>{meetingDetail.speakers.length} speakers</span>
-                  </div>
-                </div>
-
-                <div
-                  className="inline-flex p-0.5 rounded-lg border text-xs font-medium"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-canvas)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setCenterTab('transcript')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md"
-                    style={{
-                      backgroundColor:
-                        centerTab === 'transcript' ? 'var(--bg-surface)' : 'transparent',
-                      color:
-                        centerTab === 'transcript' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    <MessageSquareText className="w-3.5 h-3.5" />
-                    Transcript
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCenterTab('actions')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md"
-                    style={{
-                      backgroundColor:
-                        centerTab === 'actions' ? 'var(--bg-surface)' : 'transparent',
-                      color: centerTab === 'actions' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    <ListChecks className="w-3.5 h-3.5" />
-                    Decisions &amp; actions ({meetingDetail.decisions.length + meetingDetail.action_items.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCenterTab('overview')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md"
-                    style={{
-                      backgroundColor:
-                        centerTab === 'overview' ? 'var(--bg-surface)' : 'transparent',
-                      color: centerTab === 'overview' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    <PieChart className="w-3.5 h-3.5" />
-                    Overview
-                  </button>
-                </div>
-              </div>
-
-              {centerTab === 'transcript' ? (
-                <TranscriptView
-                  utterances={meetingDetail.utterances}
-                  highlightedUtteranceId={highlightedUtteranceId}
-                  selectedSpeaker={selectedSpeaker}
-                />
-              ) : (
-                <InsightsPanel
-                  meeting={meetingDetail}
-                  mode={centerTab === 'actions' ? 'actions' : 'overview'}
-                  onJumpToUtterance={handleJumpToUtterance}
-                  onToggleActionItem={(item) => void handleToggleActionItem(item)}
-                />
-              )}
-            </>
-          )}
-        </section>
-
         <ChatPanel
           messages={messages}
           isLoading={chatLoading}
-          scopeMode={scopeMode}
-          onScopeChange={setScopeMode}
-          selectedMeeting={selectedSummary}
+          meetings={meetings}
+          allSpeakers={allSpeakers}
+          scopeMeetingId={scopeMeetingId}
+          onScopeMeetingChange={setScopeMeetingId}
           selectedSpeaker={selectedSpeaker}
-          onClearSpeaker={() => setSelectedSpeaker(null)}
+          onSelectSpeaker={setSelectedSpeaker}
           onSendMessage={handleSendMessage}
-          onResetConversation={() => {
-            setMessages([]);
-            setConversationId(null);
-          }}
+          onResetConversation={handleNewChat}
           onClickCitation={(c) => void handleClickCitation(c)}
           onInspectTrace={(trace) => {
             setActiveTrace(trace);
             setTraceDrawerOpen(true);
+          }}
+          inputRef={askInputRef}
+        />
+
+        <SourceSheet
+          meeting={sheetMeetingDetail}
+          activeTab={sheetTab}
+          onTabChange={setSheetTab}
+          highlightedUtteranceId={highlightedUtteranceId}
+          selectedSpeaker={selectedSpeaker}
+          onJumpToUtterance={handleJumpToUtterance}
+          onToggleActionItem={(item) => void handleToggleActionItem(item)}
+          onAskAboutMeeting={handleAskAboutMeeting}
+          onClose={() => {
+            setSheetMeetingId(null);
+            setSheetMeetingDetail(null);
           }}
         />
       </main>

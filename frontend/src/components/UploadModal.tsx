@@ -92,92 +92,70 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      aria-labelledby="ingest-dialog-title"
-      className="p-0"
-    >
+    <dialog ref={dialogRef} closedby="any" aria-labelledby="ingest-dialog-title">
       <div className="flex flex-col">
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          className="px-6 py-5 border-b flex items-center justify-between gap-3"
+          style={{ borderColor: 'var(--border-soft)' }}
         >
-          <h1 id="ingest-dialog-title" className="text-base font-semibold m-0">
-            Ingest meeting transcript or audio
+          <h1 id="ingest-dialog-title" className="text-[20px] font-semibold m-0 font-display-tight">
+            Add meeting transcript or audio
           </h1>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
             aria-label="Close ingest dialog"
-            className="p-1.5 rounded-lg border hover:opacity-80"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center press-scale"
+            style={{
+              backgroundColor: 'var(--bg-parchment)',
+              color: 'var(--ink-primary)',
+            }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
           <div
-            className="grid grid-cols-3 gap-1 p-1 rounded-lg border text-xs font-medium"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-canvas)',
-            }}
+            className="grid grid-cols-3 gap-1 p-1 rounded-full text-[13px]"
+            style={{ backgroundColor: 'var(--bg-parchment)' }}
           >
-            <button
-              type="button"
-              onClick={() => {
-                setTab('file');
-                setError(null);
-              }}
-              className="py-1.5 px-2 rounded-md inline-flex items-center justify-center gap-1.5"
-              style={{
-                backgroundColor: tab === 'file' ? 'var(--bg-surface)' : 'transparent',
-                color: tab === 'file' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              }}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Transcript file
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('paste');
-                setError(null);
-              }}
-              className="py-1.5 px-2 rounded-md inline-flex items-center justify-center gap-1.5"
-              style={{
-                backgroundColor: tab === 'paste' ? 'var(--bg-surface)' : 'transparent',
-                color: tab === 'paste' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              }}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              Paste text
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('audio');
-                setError(null);
-              }}
-              className="py-1.5 px-2 rounded-md inline-flex items-center justify-center gap-1.5"
-              style={{
-                backgroundColor: tab === 'audio' ? 'var(--bg-surface)' : 'transparent',
-                color: tab === 'audio' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              }}
-            >
-              <FileAudio className="w-3.5 h-3.5" />
-              Audio (Voice)
-            </button>
+            {(
+              [
+                { id: 'file', label: 'Transcript file', Icon: Upload },
+                { id: 'paste', label: 'Paste text', Icon: FileText },
+                { id: 'audio', label: 'Audio', Icon: FileAudio },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setTab(id);
+                    setError(null);
+                  }}
+                  className="py-1.5 px-3 rounded-full inline-flex items-center justify-center gap-1.5 press-scale"
+                  style={{
+                    fontWeight: active ? 600 : 400,
+                    backgroundColor: active ? 'var(--bg-canvas)' : 'transparent',
+                    color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label
                 htmlFor="ingest-title"
-                className="block text-xs font-medium mb-1"
-                style={{ color: 'var(--ink-secondary)' }}
+                className="block text-[12px] font-semibold mb-1.5"
+                style={{ color: 'var(--ink-muted)' }}
               >
                 Meeting title
               </label>
@@ -188,10 +166,10 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Q1 Payments Architecture Sync"
-                className="w-full px-3 py-2 rounded-lg border text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[11px] border text-[14px] outline-none"
                 style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-parchment)',
                   color: 'var(--ink-primary)',
                 }}
               />
@@ -199,8 +177,8 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
             <div>
               <label
                 htmlFor="ingest-date"
-                className="block text-xs font-medium mb-1"
-                style={{ color: 'var(--ink-secondary)' }}
+                className="block text-[12px] font-semibold mb-1.5"
+                style={{ color: 'var(--ink-muted)' }}
               >
                 Meeting date
               </label>
@@ -209,10 +187,10 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                 type="date"
                 value={meetingDate}
                 onChange={(e) => setMeetingDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border text-sm font-mono-tabular"
+                className="w-full px-3.5 py-2.5 rounded-[11px] border text-[14px] font-mono-tabular outline-none"
                 style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-parchment)',
                   color: 'var(--ink-primary)',
                 }}
               />
@@ -220,33 +198,33 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
           </div>
 
           {tab === 'file' && (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <label
                 htmlFor="transcript-file-input"
-                className="block text-xs font-medium"
+                className="block text-[13px]"
                 style={{ color: 'var(--ink-secondary)' }}
               >
-                Select `.txt`, `.vtt`, `.srt`, or `.md` transcript
+                Choose a `.txt`, `.vtt`, `.srt`, or `.md` file
               </label>
               <input
                 id="transcript-file-input"
                 type="file"
                 accept=".txt,.vtt,.srt,.md"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                className="block w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:text-xs file:font-medium"
+                className="block w-full text-[13px] file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-[13px] file:font-semibold file:cursor-pointer"
               />
               {desktop && (
                 <button
                   type="button"
                   onClick={() => void handlePickNative()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold press-scale"
                   style={{
-                    borderColor: 'var(--border-strong)',
-                    backgroundColor: 'var(--bg-subtle)',
+                    backgroundColor: 'var(--bg-parchment)',
+                    color: 'var(--ink-primary)',
                   }}
                 >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Browse with native Rust dialog
+                  <FolderOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} />
+                  Browse with native file picker
                 </button>
               )}
             </div>
@@ -257,14 +235,17 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="transcript-paste-input"
-                  className="block text-xs font-medium"
-                  style={{ color: 'var(--ink-secondary)' }}
+                  className="block text-[12px] font-semibold"
+                  style={{ color: 'var(--ink-muted)' }}
                 >
                   Speaker-labeled transcript
                 </label>
                 {nativeFilename && (
-                  <span className="text-[11px] font-mono-tabular" style={{ color: 'var(--accent-teal)' }}>
-                    Loaded: {nativeFilename}
+                  <span
+                    className="text-[12px] font-mono-tabular"
+                    style={{ color: 'var(--accent-blue)' }}
+                  >
+                    {nativeFilename}
                   </span>
                 )}
               </div>
@@ -274,10 +255,10 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value)}
                 placeholder={`[00:00] Maya Chen: Let's lock the API timeout policy.\n[00:25] Devon Park: I will ship the circuit breaker fix by Friday.`}
-                className="w-full p-3 rounded-lg border text-xs font-mono-tabular leading-relaxed"
+                className="w-full p-3.5 rounded-[11px] border text-[13px] font-mono-tabular leading-relaxed outline-none"
                 style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-parchment)',
                   color: 'var(--ink-primary)',
                 }}
               />
@@ -285,47 +266,46 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
           )}
 
           {tab === 'audio' && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <label
                 htmlFor="audio-file-input"
-                className="block text-xs font-medium"
+                className="block text-[13px]"
                 style={{ color: 'var(--ink-secondary)' }}
               >
-                Upload recording (`.mp3`, `.wav`, `.m4a`, `.webm`, `.ogg`, `.flac`)
+                Choose an audio file (`.mp3`, `.wav`, `.m4a`, `.webm`, `.ogg`, `.flac`)
               </label>
               <input
                 id="audio-file-input"
                 type="file"
                 accept=".mp3,.wav,.m4a,.webm,.ogg,.flac,audio/*"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                className="block w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:text-xs file:font-medium"
+                className="block w-full text-[13px] file:mr-3 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-[13px] file:font-semibold file:cursor-pointer"
               />
-              <p className="text-xs m-0" style={{ color: 'var(--ink-muted)' }}>
-                Normalizes audio with ffmpeg and transcribes via Whisper (`OPENAI_API_KEY`) or Gemini (`GEMINI_API_KEY`).
+              <p className="text-[12px] m-0" style={{ color: 'var(--ink-muted)' }}>
+                Normalizes audio with ffmpeg and transcribes using OpenAI Whisper or Gemini.
               </p>
             </div>
           )}
 
           {error && (
             <div
-              className="p-3 rounded-lg border text-xs"
+              className="p-3.5 rounded-[11px] text-[13px]"
               style={{
-                borderColor: 'var(--accent-rose)',
-                backgroundColor: 'var(--accent-rose-soft)',
-                color: 'var(--accent-rose)',
+                backgroundColor: 'var(--accent-danger-soft)',
+                color: 'var(--accent-danger)',
               }}
             >
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}
-              className="px-3.5 py-2 rounded-lg border text-xs font-medium"
+              className="px-4 py-2 rounded-full text-[14px] press-scale"
               style={{
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-parchment)',
                 color: 'var(--ink-secondary)',
               }}
             >
@@ -334,10 +314,10 @@ export function UploadModal({ open, onClose, onIngested }: UploadModalProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-50"
-              style={{ backgroundColor: 'var(--accent-cobalt)' }}
+              className="px-5 py-2 rounded-full text-[14px] font-semibold text-white press-scale disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent-blue)' }}
             >
-              {submitting ? 'Processing…' : tab === 'audio' ? 'Transcribe & index' : 'Ingest & index'}
+              {submitting ? 'Processing…' : tab === 'audio' ? 'Transcribe & index' : 'Add & index'}
             </button>
           </div>
         </form>
