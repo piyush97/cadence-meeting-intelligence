@@ -173,12 +173,6 @@ export function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT';
 
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
-        e.preventDefault();
-        setUploadInitialTab('record');
-        setUploadOpen(true);
-        return;
-      }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'Space') {
         e.preventDefault();
         setUploadOpen(false);

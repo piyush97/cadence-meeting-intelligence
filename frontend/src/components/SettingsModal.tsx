@@ -178,7 +178,10 @@ export function SettingsModal({
         setDesktopSaveMsg('Background & shortcut settings saved.');
       }
     } catch (err) {
-      setDesktopError(err instanceof Error ? err.message : 'Failed to save desktop settings.');
+      // Tauri command errors reject with the Rust error string, not an Error.
+      setDesktopError(
+        err instanceof Error ? err.message : typeof err === 'string' ? err : 'Failed to save desktop settings.',
+      );
     } finally {
       setDesktopSaving(false);
     }
@@ -511,9 +514,6 @@ export function SettingsModal({
                     System tray and global background hotkeys run in the Cadence desktop app. In this browser tab you can use:
                   </p>
                   <ul className="m-0 pl-5 space-y-1 text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
-                    <li>
-                      <code className="font-mono-tabular font-semibold">Ctrl/Cmd+Shift+R</code> — open the microphone recording dialog
-                    </li>
                     <li>
                       <code className="font-mono-tabular font-semibold">Ctrl/Cmd+Shift+Space</code> or <code className="font-mono-tabular font-semibold">/</code> — focus the Ask input
                     </li>

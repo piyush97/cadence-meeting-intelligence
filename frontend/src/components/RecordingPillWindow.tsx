@@ -13,6 +13,7 @@ import { uploadAudioMeeting } from '../lib/api';
 import {
   computeMeterLevels,
   finalizeRecording,
+  loadPreferredMicId,
   pickSupportedAudioMimeType,
   requestMicrophoneStream,
 } from '../lib/audioRecorder';
@@ -45,6 +46,11 @@ export function RecordingPillWindow() {
   const [fallbackFile, setFallbackFile] = useState<File | null>(null);
 
   const phaseRef = useRef<PillPhase>('idle');
+  // A start is in flight between the toggle and getUserMedia resolving; a
+  // second toggle (or dismiss) during that window cancels it instead of
+  // opening a second capture.
+  const startingRef = useRef(false);
+  const cancelStartRef = useRef(false);
   const pausedRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -98,10 +104,47 @@ export function RecordingPillWindow() {
     }, 1000);
   }, []);
 
+  const uploadRecordedFile = useCallback(
+    async (file: File) => {
+      updatePhase('processing');
+      setStatusNote('Transcribing…');
+      setErrorMsg(null);
+      try {
+        const now = new Date();
+        const meetingDate = now.toISOString().slice(0, 10);
+        const title = `Meeting ${now.toISOString().slice(0, 16).replace('T', ' ')}`;
+        const detail = await uploadAudioMeeting({ file, title, meetingDate });
+        setFallbackFile(null);
+        await emitMeetingIndexed({ meetingId: detail.id, title: detail.title });
+        setStatusNote(`Indexed · ${detail.decision_count} decisions`);
+        updatePhase('done');
+        if (isTauriDesktop()) {
+          hideTimerRef.current = window.setTimeout(() => {
+            void hideNamedWindow('pill');
+            updatePhase('idle');
+            setStatusNote('');
+          }, 3500);
+        }
+      } catch (err) {
+        setFallbackFile(file);
+        updatePhase('error');
+        setErrorMsg(err instanceof Error ? err.message : 'Upload or transcription failed.');
+      }
+    },
+    [updatePhase],
+  );
+
   const startRecording = useCallback(async () => {
-    if (phaseRef.current === 'recording' || phaseRef.current === 'paused' || phaseRef.current === 'processing') {
+    if (
+      startingRef.current ||
+      phaseRef.current === 'recording' ||
+      phaseRef.current === 'paused' ||
+      phaseRef.current === 'processing'
+    ) {
       return;
     }
+    startingRef.current = true;
+    cancelStartRef.current = false;
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
@@ -129,7 +172,13 @@ export function RecordingPillWindow() {
         if (sc?.base_url) setDetectedSidecarBaseUrl(sc.base_url);
       }
 
-      const stream = await requestMicrophoneStream('');
+      const stream = await requestMicrophoneStream(loadPreferredMicId());
+      if (cancelStartRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        if (ctx) void ctx.close().catch(() => undefined);
+        updatePhase('idle');
+        return;
+      }
       streamRef.current = stream;
 
       if (ctx) {
@@ -196,26 +245,7 @@ export function RecordingPillWindow() {
         setStatusNote('Transcribing…');
         void (async () => {
           const { file } = await finalizeRecording(capturedChunks, capturedMime, capturedDuration);
-          try {
-            const now = new Date();
-            const meetingDate = now.toISOString().slice(0, 10);
-            const title = `Meeting ${now.toISOString().slice(0, 16).replace('T', ' ')}`;
-            const detail = await uploadAudioMeeting({ file, title, meetingDate });
-            await emitMeetingIndexed({ meetingId: detail.id, title: detail.title });
-            setStatusNote(`Indexed · ${detail.decision_count} decisions`);
-            updatePhase('done');
-            if (isTauriDesktop()) {
-              hideTimerRef.current = window.setTimeout(() => {
-                void hideNamedWindow('pill');
-                updatePhase('idle');
-                setStatusNote('');
-              }, 3500);
-            }
-          } catch (err) {
-            setFallbackFile(file);
-            updatePhase('error');
-            setErrorMsg(err instanceof Error ? err.message : 'Upload or transcription failed.');
-          }
+          await uploadRecordedFile(file);
         })();
       };
 
@@ -227,8 +257,10 @@ export function RecordingPillWindow() {
       stopMeterAndTracks();
       updatePhase('error');
       setErrorMsg(err instanceof Error ? err.message : 'Unable to start microphone recording.');
+    } finally {
+      startingRef.current = false;
     }
-  }, [startTimer, stopMeterAndTracks, updatePhase]);
+  }, [startTimer, stopMeterAndTracks, updatePhase, uploadRecordedFile]);
 
   const stopRecording = useCallback(() => {
     const rec = recorderRef.current;
@@ -258,7 +290,9 @@ export function RecordingPillWindow() {
 
   const handleToggleTrigger = useCallback(() => {
     const cur = phaseRef.current;
-    if (cur === 'idle' || cur === 'done' || cur === 'error') {
+    if (startingRef.current) {
+      cancelStartRef.current = true;
+    } else if (cur === 'idle' || cur === 'done' || cur === 'error') {
       void startRecording();
     } else if (cur === 'recording' || cur === 'paused') {
       stopRecording();
@@ -272,21 +306,24 @@ export function RecordingPillWindow() {
       });
     }
 
-    if (isTauriDesktop()) {
-      void consumePendingPillAction().then((action) => {
-        if (action === 'toggle') {
-          handleToggleTrigger();
-        }
-      });
-    }
-
-    const unlisten = listenDesktopEvent<string>('cadence://toggle-record', () => {
-      handleToggleTrigger();
-    });
+    // Consume a toggle queued before this webview loaded only once the live
+    // listener exists; the shell delivers each toggle through exactly one of
+    // the two channels.
+    const unlisten = listenDesktopEvent<string>(
+      'cadence://toggle-record',
+      () => handleToggleTrigger(),
+      () => {
+        void consumePendingPillAction().then((action) => {
+          if (action === 'toggle') handleToggleTrigger();
+        });
+      },
+    );
 
     return () => {
       unlisten();
       if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+      cancelStartRef.current = true;
+      if (recorderRef.current) recorderRef.current.onstop = null;
       stopMeterAndTracks();
     };
   }, [handleToggleTrigger, stopMeterAndTracks]);
@@ -304,6 +341,7 @@ export function RecordingPillWindow() {
   };
 
   const handleDismiss = () => {
+    cancelStartRef.current = true;
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') {
       rec.onstop = null;
@@ -355,6 +393,18 @@ export function RecordingPillWindow() {
             {errorMsg || 'Capture failed'}
           </span>
           <div className="flex items-center gap-1 shrink-0">
+            {fallbackFile && (
+              <button
+                type="button"
+                onClick={() => void uploadRecordedFile(fallbackFile)}
+                title="Retry transcription and indexing"
+                aria-label="Retry transcription and indexing"
+                className="h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 press-scale"
+                style={{ backgroundColor: 'var(--accent-blue)', color: 'var(--bg-canvas)' }}
+              >
+                Retry
+              </button>
+            )}
             {fallbackFile && (
               <button
                 type="button"

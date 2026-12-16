@@ -94,9 +94,7 @@ fn is_cadence_healthy(host_port: &str) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
 
-    let req = format!(
-        "GET /api/health HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n"
-    );
+    let req = format!("GET /api/health HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
@@ -146,7 +144,11 @@ fn pick_available_port() -> u16 {
 fn find_sidecar_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
-    let suffix = if cfg!(target_os = "windows") { ".exe" } else { "" };
+    let suffix = if cfg!(target_os = "windows") {
+        ".exe"
+    } else {
+        ""
+    };
     let direct = exe_dir.join(format!("cadence-backend{suffix}"));
     if direct.is_file() {
         return Some(direct);
@@ -434,24 +436,39 @@ fn read_transcript_file(path: String) -> Result<LocalTranscriptFile, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if desktop::try_handle_cli_trigger() {
-        return;
-    }
+    let startup_action = match desktop::try_handle_cli_trigger() {
+        desktop::CliTrigger::Delivered => return,
+        desktop::CliTrigger::LaunchWith(action) => Some(action),
+        desktop::CliTrigger::None => None,
+    };
 
     let app = tauri::Builder::default()
+        // Must be registered first: a second launch forwards its flags here
+        // and exits instead of starting another sidecar and tray icon.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, argv, _cwd| match desktop::parse_cli_action(argv.iter().skip(1)) {
+                Some(action) => desktop::dispatch_action(app, action),
+                None => desktop::show_main_window(app),
+            },
+        ))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(desktop::build_shortcut_plugin())
         .manage(SidecarState(Mutex::new(SidecarInner::default())))
         .manage(desktop::DesktopState::new())
-        .setup(|app| {
+        .setup(move |app| {
             let inner = start_sidecar_if_needed(app.handle());
             if let Ok(mut guard) = app.state::<SidecarState>().0.lock() {
                 *guard = inner;
             }
             desktop::setup_tray(app.handle());
+            desktop::create_overlay_windows(app.handle());
             desktop::apply_shortcuts(app.handle());
             desktop::start_control_server(app.handle());
+            if let Some(action) = startup_action {
+                desktop::dispatch_action(app.handle(), action);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -489,13 +506,15 @@ pub fn run() {
         .expect("error while building Cadence desktop application");
 
     app.run(|app_handle, event| match event {
-        tauri::RunEvent::ExitRequested { api, .. } => {
-            if desktop::should_close_to_tray(app_handle) {
+        // `code` is None only when the last window closed; explicit exits
+        // (tray Quit, OS logout, app-menu quit) carry a code and must proceed.
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            if code.is_none() && desktop::should_close_to_tray(app_handle) {
                 api.prevent_exit();
             }
         }
         tauri::RunEvent::Exit => {
-            desktop::cleanup_control_file();
+            desktop::cleanup_control_file(app_handle);
             if let Ok(mut guard) = app_handle.state::<SidecarState>().0.lock() {
                 if let Some(mut child) = guard.child.take() {
                     let _ = child.kill();

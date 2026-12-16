@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::hash_map::RandomState;
 use std::fs;
-use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -10,17 +8,24 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Position, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, Manager, Position, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 const APP_IDENTIFIER: &str = "dev.piyushmehta.cadence";
 const DEFAULT_RECORD_SHORTCUT: &str = "CommandOrControl+Shift+R";
 const DEFAULT_LAUNCHER_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 const DEFAULT_CONTROL_PORT: u16 = 17321;
+const PILL_LABEL: &str = "pill";
+const LAUNCHER_LABEL: &str = "launcher";
+const PILL_WIDTH: f64 = 396.0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -64,11 +69,19 @@ pub struct DesktopInner {
     pub control_token: String,
     pub pending_pill_action: Option<String>,
     pub pending_launcher_mode: Option<String>,
+    /// Set once the overlay webview has registered its event listener (it
+    /// calls the consume_pending_* command right after). Until then triggers
+    /// are queued as pending; afterwards they are emitted. Each trigger goes
+    /// through exactly one of the two channels.
+    pub pill_ready: bool,
+    pub launcher_ready: bool,
 }
 
 pub struct DesktopState {
     pub inner: Mutex<DesktopInner>,
     pub explicit_quit: AtomicBool,
+    /// Hiding to tray is only safe when a tray icon was actually created.
+    pub tray_available: AtomicBool,
 }
 
 impl DesktopState {
@@ -80,6 +93,7 @@ impl DesktopState {
                 ..DesktopInner::default()
             }),
             explicit_quit: AtomicBool::new(false),
+            tray_available: AtomicBool::new(false),
         }
     }
 }
@@ -151,19 +165,33 @@ fn save_settings(settings: &DesktopSettings) -> Result<(), String> {
         .map_err(|e| format!("Failed to write settings file: {e}"))
 }
 
-fn generate_token() -> String {
-    let now_nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let mut h1 = RandomState::new().build_hasher();
-    h1.write_u128(now_nanos);
-    h1.write_u32(pid);
-    let mut h2 = RandomState::new().build_hasher();
-    h2.write_u64(h1.finish());
-    h2.write_u32(pid.wrapping_mul(2654435761));
-    format!("{:016x}{:016x}", h1.finish(), h2.finish())
+fn generate_token() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Write a file that is never readable by other users, even briefly.
+fn write_private_file(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        // `mode` only applies on creation; tighten a pre-existing file too.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(contents.as_bytes())
 }
 
 pub fn parse_cli_action<I, S>(args: I) -> Option<&'static str>
@@ -207,7 +235,10 @@ pub fn parse_trigger_request(raw_http: &str, expected_token: &str) -> Result<&'s
         }
     }
 
-    if token_header != Some(expected_token) {
+    let authorized = !expected_token.is_empty()
+        && token_header
+            .is_some_and(|tok| constant_time_eq(tok.as_bytes(), expected_token.as_bytes()));
+    if !authorized {
         return Err(401);
     }
 
@@ -220,24 +251,31 @@ pub fn parse_trigger_request(raw_http: &str, expected_token: &str) -> Result<&'s
     }
 }
 
-pub fn try_handle_cli_trigger() -> bool {
+pub enum CliTrigger {
+    /// No trigger flag was passed; launch normally.
+    None,
+    /// The running instance handled the trigger; this process should exit.
+    Delivered,
+    /// No reachable instance; launch and run this action once ready.
+    LaunchWith(&'static str),
+}
+
+pub fn try_handle_cli_trigger() -> CliTrigger {
     let Some(action) = parse_cli_action(std::env::args().skip(1)) else {
-        return false;
+        return CliTrigger::None;
     };
 
-    let Ok(raw) = fs::read_to_string(control_file_path()) else {
-        eprintln!("Cadence background instance is not running.");
-        return true;
-    };
-    let Ok(ctrl) = serde_json::from_str::<ControlFile>(&raw) else {
-        eprintln!("Invalid Cadence control file.");
-        return true;
+    let ctrl = fs::read_to_string(control_file_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ControlFile>(&raw).ok());
+    let Some(ctrl) = ctrl else {
+        return CliTrigger::LaunchWith(action);
     };
 
     let addr = format!("127.0.0.1:{}", ctrl.port);
     let Ok(mut stream) = TcpStream::connect(&addr) else {
-        eprintln!("Unable to connect to running Cadence instance on {addr}.");
-        return true;
+        // Stale control file from a crashed instance.
+        return CliTrigger::LaunchWith(action);
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -248,20 +286,40 @@ pub fn try_handle_cli_trigger() -> bool {
     );
     if stream.write_all(req.as_bytes()).is_err() {
         eprintln!("Failed sending trigger '{action}' to Cadence.");
-        return true;
+        return CliTrigger::Delivered;
     }
 
     let mut buf = [0u8; 512];
     let n = stream.read(&mut buf).unwrap_or(0);
     let resp = String::from_utf8_lossy(&buf[..n]);
     if !resp.contains("200 OK") {
-        eprintln!("Cadence rejected trigger '{action}': {}", resp.lines().next().unwrap_or("error"));
+        eprintln!(
+            "Cadence rejected trigger '{action}': {}",
+            resp.lines().next().unwrap_or("error")
+        );
     }
-    true
+    CliTrigger::Delivered
 }
 
-pub fn cleanup_control_file() {
-    let _ = fs::remove_file(control_file_path());
+/// Remove the control file only if it still belongs to this instance.
+pub fn cleanup_control_file(app: &AppHandle) {
+    let own_token = app
+        .state::<DesktopState>()
+        .inner
+        .lock()
+        .map(|g| g.control_token.clone())
+        .unwrap_or_default();
+    if own_token.is_empty() {
+        return;
+    }
+    let path = control_file_path();
+    let owned = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ControlFile>(&raw).ok())
+        .is_some_and(|ctrl| ctrl.token == own_token);
+    if owned {
+        let _ = fs::remove_file(path);
+    }
 }
 
 pub fn start_control_server(app: &AppHandle) {
@@ -274,7 +332,9 @@ pub fn start_control_server(app: &AppHandle) {
         return;
     };
     let port = addr.port();
-    let token = generate_token();
+    let Some(token) = generate_token() else {
+        return;
+    };
 
     if let Ok(mut guard) = app.state::<DesktopState>().inner.lock() {
         guard.control_port = Some(port);
@@ -284,14 +344,11 @@ pub fn start_control_server(app: &AppHandle) {
     let dir = desktop_data_dir();
     let _ = fs::create_dir_all(&dir);
     let ctrl_path = control_file_path();
-    if let Ok(json_str) = serde_json::to_string(&ControlFile { port, token: token.clone() }) {
-        if fs::write(&ctrl_path, json_str).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&ctrl_path, fs::Permissions::from_mode(0o600));
-            }
-        }
+    if let Ok(json_str) = serde_json::to_string(&ControlFile {
+        port,
+        token: token.clone(),
+    }) {
+        let _ = write_private_file(&ctrl_path, &json_str);
     }
 
     let app_handle = app.clone();
@@ -304,11 +361,21 @@ pub fn start_control_server(app: &AppHandle) {
 
 fn handle_control_connection(mut stream: TcpStream, app: &AppHandle, expected_token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let mut buf = [0u8; 2048];
-    let Ok(n) = stream.read(&mut buf) else {
-        return;
-    };
-    let raw = String::from_utf8_lossy(&buf[..n]);
+    // Read until the end of the headers; a single read() may return a partial request.
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 8192 {
+                    break;
+                }
+            }
+        }
+    }
+    let raw = String::from_utf8_lossy(&buf);
     let status_line = match parse_trigger_request(&raw, expected_token) {
         Ok(action) => {
             dispatch_action(app, action);
@@ -323,7 +390,7 @@ fn handle_control_connection(mut stream: TcpStream, app: &AppHandle, expected_to
 
 pub fn should_close_to_tray(app: &AppHandle) -> bool {
     let state = app.state::<DesktopState>();
-    if state.explicit_quit.load(Ordering::SeqCst) {
+    if state.explicit_quit.load(Ordering::SeqCst) || !state.tray_available.load(Ordering::SeqCst) {
         return false;
     }
     state
@@ -341,58 +408,36 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-pub fn trigger_record_toggle(app: &AppHandle) {
-    if let Ok(mut guard) = app.state::<DesktopState>().inner.lock() {
-        guard.pending_pill_action = Some("toggle".to_string());
-    }
-
-    if let Some(win) = app.get_webview_window("pill") {
-        let _ = win.show();
-        let _ = app.emit_to("pill", "cadence://toggle-record", "toggle");
-        return;
-    }
-
-    let builder = WebviewWindowBuilder::new(
+fn build_pill_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let win = WebviewWindowBuilder::new(
         app,
-        "pill",
+        PILL_LABEL,
         WebviewUrl::App("index.html?window=pill".into()),
     )
     .title("Cadence Recorder")
-    .inner_size(396.0, 76.0)
+    .inner_size(PILL_WIDTH, 76.0)
     .resizable(false)
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
-    .focused(false);
-
-    if let Ok(win) = builder.build() {
-        if let Ok(Some(monitor)) = win.primary_monitor() {
-            let scale = monitor.scale_factor();
-            let width_px = monitor.size().width as f64 / scale;
-            let x = ((width_px - 396.0) / 2.0).max(16.0);
-            let _ = win.set_position(Position::Logical(LogicalPosition::new(x, 28.0)));
-        }
-        let _ = win.show();
+    .visible(false)
+    .focused(false)
+    // Never take keyboard focus from the meeting app when shown.
+    .focusable(false)
+    .build()?;
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let width_px = monitor.size().width as f64 / scale;
+        let x = ((width_px - PILL_WIDTH) / 2.0).max(16.0);
+        let _ = win.set_position(Position::Logical(LogicalPosition::new(x, 28.0)));
     }
-    let _ = app.emit_to("pill", "cadence://toggle-record", "toggle");
+    Ok(win)
 }
 
-pub fn open_launcher(app: &AppHandle, mode: &str) {
-    let mode_clean = if mode == "ask" { "ask" } else { "dictate" };
-    if let Ok(mut guard) = app.state::<DesktopState>().inner.lock() {
-        guard.pending_launcher_mode = Some(mode_clean.to_string());
-    }
-
-    if let Some(win) = app.get_webview_window("launcher") {
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = app.emit_to("launcher", "cadence://launcher-mode", mode_clean);
-        return;
-    }
-
-    let builder = WebviewWindowBuilder::new(
+fn build_launcher_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(
         app,
-        "launcher",
+        LAUNCHER_LABEL,
         WebviewUrl::App("index.html?window=launcher".into()),
     )
     .title("Cadence Quick Launcher")
@@ -402,13 +447,98 @@ pub fn open_launcher(app: &AppHandle, mode: &str) {
     .always_on_top(true)
     .skip_taskbar(true)
     .center()
-    .focused(true);
+    .visible(false)
+    .build()
+}
 
-    if let Ok(win) = builder.build() {
-        let _ = win.show();
-        let _ = win.set_focus();
+/// Pre-create both overlays hidden so shortcuts only show/hide them.
+/// Must run from `setup`: building a webview from a sync command or an event
+/// handler (shortcut, tray, single-instance) deadlocks on Windows.
+pub fn create_overlay_windows(app: &AppHandle) {
+    if app.get_webview_window(PILL_LABEL).is_none() {
+        let _ = build_pill_window(app);
     }
-    let _ = app.emit_to("launcher", "cadence://launcher-mode", mode_clean);
+    if app.get_webview_window(LAUNCHER_LABEL).is_none() {
+        let _ = build_launcher_window(app);
+    }
+}
+
+/// Recreate a missing overlay off the main thread, then show it.
+fn spawn_overlay_creation(app: &AppHandle, label: &'static str) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = if label == PILL_LABEL {
+            build_pill_window(&app)
+        } else {
+            build_launcher_window(&app)
+        };
+        if let Ok(win) = built {
+            let _ = win.show();
+            if label == LAUNCHER_LABEL {
+                let _ = win.set_focus();
+            }
+        }
+    });
+}
+
+pub fn trigger_record_toggle(app: &AppHandle) {
+    let window = app.get_webview_window(PILL_LABEL);
+    let deliver_now = match app.state::<DesktopState>().inner.lock() {
+        Ok(mut g) => {
+            if window.is_none() {
+                g.pill_ready = false;
+            }
+            if g.pill_ready {
+                true
+            } else {
+                // Two queued toggles cancel out (start then stop).
+                g.pending_pill_action = match g.pending_pill_action.take() {
+                    Some(_) => None,
+                    None => Some("toggle".to_string()),
+                };
+                false
+            }
+        }
+        Err(_) => false,
+    };
+
+    match window {
+        Some(win) => {
+            let _ = win.show();
+        }
+        None => spawn_overlay_creation(app, PILL_LABEL),
+    }
+    if deliver_now {
+        let _ = app.emit_to(PILL_LABEL, "cadence://toggle-record", "toggle");
+    }
+}
+
+pub fn open_launcher(app: &AppHandle, mode: &str) {
+    let mode_clean = if mode == "ask" { "ask" } else { "dictate" };
+    let window = app.get_webview_window(LAUNCHER_LABEL);
+    let deliver_now = match app.state::<DesktopState>().inner.lock() {
+        Ok(mut g) => {
+            if window.is_none() {
+                g.launcher_ready = false;
+            }
+            if !g.launcher_ready {
+                g.pending_launcher_mode = Some(mode_clean.to_string());
+            }
+            g.launcher_ready
+        }
+        Err(_) => false,
+    };
+
+    match window {
+        Some(win) => {
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        None => spawn_overlay_creation(app, LAUNCHER_LABEL),
+    }
+    if deliver_now {
+        let _ = app.emit_to(LAUNCHER_LABEL, "cadence://launcher-mode", mode_clean);
+    }
 }
 
 pub fn dispatch_action(app: &AppHandle, action: &str) {
@@ -496,30 +626,37 @@ pub fn apply_shortcuts(app: &AppHandle) {
 }
 
 pub fn setup_tray(app: &AppHandle) {
+    let built = build_tray(app);
+    app.state::<DesktopState>()
+        .tray_available
+        .store(built, Ordering::SeqCst);
+}
+
+fn build_tray(app: &AppHandle) -> bool {
     let Ok(toggle_rec) =
         MenuItemBuilder::with_id("toggle_record", "Start / Stop Meeting Recording").build(app)
     else {
-        return;
+        return false;
     };
     let Ok(quick_dictate) = MenuItemBuilder::with_id("quick_dictate", "Quick Dictate").build(app)
     else {
-        return;
+        return false;
     };
     let Ok(quick_ask) = MenuItemBuilder::with_id("quick_ask", "Quick Ask").build(app) else {
-        return;
+        return false;
     };
     let Ok(open_main) = MenuItemBuilder::with_id("open_main", "Open Cadence").build(app) else {
-        return;
+        return false;
     };
     let Ok(quit) = MenuItemBuilder::with_id("quit", "Quit Cadence").build(app) else {
-        return;
+        return false;
     };
 
     let Ok(menu) = MenuBuilder::new(app)
         .items(&[&toggle_rec, &quick_dictate, &quick_ask, &open_main, &quit])
         .build()
     else {
-        return;
+        return false;
     };
 
     let mut builder = TrayIconBuilder::with_id("cadence-tray")
@@ -527,10 +664,10 @@ pub fn setup_tray(app: &AppHandle) {
         .tooltip("Cadence — Meeting Intelligence")
         .show_menu_on_left_click(false)
         .on_menu_event(|app_handle, event| match event.id().as_ref() {
-            "toggle_record" => trigger_record_toggle(app_handle),
-            "quick_dictate" => open_launcher(app_handle, "dictate"),
-            "quick_ask" => open_launcher(app_handle, "ask"),
-            "open_main" => show_main_window(app_handle),
+            "toggle_record" => dispatch_action(app_handle, "toggle-record"),
+            "quick_dictate" => dispatch_action(app_handle, "quick-dictate"),
+            "quick_ask" => dispatch_action(app_handle, "quick-ask"),
+            "open_main" => dispatch_action(app_handle, "open"),
             "quit" => {
                 app_handle
                     .state::<DesktopState>()
@@ -555,7 +692,7 @@ pub fn setup_tray(app: &AppHandle) {
         builder = builder.icon(icon);
     }
 
-    let _ = builder.build(app);
+    builder.build(app).is_ok()
 }
 
 fn build_desktop_status(state: &DesktopState) -> DesktopStatus {
@@ -606,6 +743,16 @@ pub fn update_desktop_settings(
         record_shortcut: settings.record_shortcut.trim().to_string(),
         launcher_shortcut: settings.launcher_shortcut.trim().to_string(),
     };
+    // Reject unparseable shortcuts before persisting them (empty = disabled).
+    for (name, value) in [
+        ("Recording", &cleaned.record_shortcut),
+        ("Quick launcher", &cleaned.launcher_shortcut),
+    ] {
+        if !value.is_empty() {
+            Shortcut::from_str(value)
+                .map_err(|e| format!("{name} shortcut '{value}' is invalid: {e}"))?;
+        }
+    }
     save_settings(&cleaned)?;
     if let Ok(mut guard) = state.inner.lock() {
         guard.settings = cleaned;
@@ -626,20 +773,18 @@ pub fn open_launcher_cmd(app: AppHandle, mode: Option<String>) {
 
 #[tauri::command]
 pub fn consume_pending_pill_action(state: tauri::State<'_, DesktopState>) -> Option<String> {
-    state
-        .inner
-        .lock()
-        .ok()
-        .and_then(|mut g| g.pending_pill_action.take())
+    state.inner.lock().ok().and_then(|mut g| {
+        g.pill_ready = true;
+        g.pending_pill_action.take()
+    })
 }
 
 #[tauri::command]
 pub fn consume_pending_launcher_mode(state: tauri::State<'_, DesktopState>) -> Option<String> {
-    state
-        .inner
-        .lock()
-        .ok()
-        .and_then(|mut g| g.pending_launcher_mode.take())
+    state.inner.lock().ok().and_then(|mut g| {
+        g.launcher_ready = true;
+        g.pending_launcher_mode.take()
+    })
 }
 
 #[tauri::command]
@@ -663,7 +808,19 @@ pub fn copy_to_clipboard(app: AppHandle, text: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn emit_meeting_indexed(app: AppHandle, payload: Value) {
+    let title = payload
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Your meeting")
+        .to_string();
     let _ = app.emit_to("main", "cadence://meeting-indexed", payload);
+    // The pill auto-hides after a few seconds, so tell the user via the OS too.
+    let _ = app
+        .notification()
+        .builder()
+        .title("Ready to search in Cadence")
+        .body(format!("{title} is transcribed and indexed."))
+        .show();
 }
 
 #[tauri::command]
@@ -707,15 +864,42 @@ mod tests {
     #[test]
     fn parse_trigger_request_validates_token_method_and_path() {
         let ok_req = "POST /trigger/toggle-record HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Cadence-Token: secret123\r\n\r\n";
-        assert_eq!(parse_trigger_request(ok_req, "secret123"), Ok("toggle-record"));
+        assert_eq!(
+            parse_trigger_request(ok_req, "secret123"),
+            Ok("toggle-record")
+        );
 
         let bad_tok = "POST /trigger/toggle-record HTTP/1.1\r\nX-Cadence-Token: wrong\r\n\r\n";
         assert_eq!(parse_trigger_request(bad_tok, "secret123"), Err(401));
 
-        let bad_method = "GET /trigger/toggle-record HTTP/1.1\r\nX-Cadence-Token: secret123\r\n\r\n";
+        let bad_method =
+            "GET /trigger/toggle-record HTTP/1.1\r\nX-Cadence-Token: secret123\r\n\r\n";
         assert_eq!(parse_trigger_request(bad_method, "secret123"), Err(405));
 
         let bad_path = "POST /trigger/nope HTTP/1.1\r\nX-Cadence-Token: secret123\r\n\r\n";
         assert_eq!(parse_trigger_request(bad_path, "secret123"), Err(404));
+
+        let empty_expected = "POST /trigger/open HTTP/1.1\r\nX-Cadence-Token: \r\n\r\n";
+        assert_eq!(parse_trigger_request(empty_expected, ""), Err(401));
+    }
+
+    #[test]
+    fn generated_tokens_are_random_hex() {
+        let a = generate_token().unwrap();
+        let b = generate_token().unwrap();
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("cadence-ctrl-test-{}", std::process::id()));
+        write_private_file(&path, "{}").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
     }
 }

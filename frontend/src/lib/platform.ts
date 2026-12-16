@@ -291,6 +291,7 @@ export async function emitOpenCitation(citation: unknown): Promise<void> {
 export function listenDesktopEvent<T>(
   eventName: string,
   handler: (payload: T) => void,
+  onRegistered?: () => void,
 ): () => void {
   if (!isTauriDesktop()) {
     return () => undefined;
@@ -304,6 +305,7 @@ export function listenDesktopEvent<T>(
         fn();
       } else {
         unlistenFn = fn;
+        onRegistered?.();
       }
     })
     .catch(() => undefined);

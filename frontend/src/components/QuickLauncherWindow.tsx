@@ -16,6 +16,7 @@ import { ingestTranscriptForm, streamChatQuery, transcribeAudioSnippet } from '.
 import {
   computeMeterLevels,
   finalizeRecording,
+  loadPreferredMicId,
   pickSupportedAudioMimeType,
   requestMicrophoneStream,
 } from '../lib/audioRecorder';
@@ -77,6 +78,9 @@ export function QuickLauncherWindow() {
   const lastAnnouncementRef = useRef('');
   const askAbortRef = useRef<AbortController | null>(null);
   const askInputRef = useRef<HTMLInputElement | null>(null);
+  const startingRef = useRef(false);
+  const cancelStartRef = useRef(false);
+  const [failedDictation, setFailedDictation] = useState<File | null>(null);
 
   const stopMeterAndTracks = useCallback(() => {
     if (rafRef.current !== null) {
@@ -125,6 +129,51 @@ export function QuickLauncherWindow() {
     }, 2000);
   }, []);
 
+  /** Cancel any in-flight dictation without transcribing or touching the clipboard. */
+  const discardDictation = useCallback(() => {
+    cancelStartRef.current = true;
+    const rec = recorderRef.current;
+    if (rec) {
+      rec.onstop = null;
+      rec.ondataavailable = null;
+      if (rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      recorderRef.current = null;
+    }
+    chunksRef.current = [];
+    stopMeterAndTracks();
+    setDictatePhase((prev) => (prev === 'recording' ? 'idle' : prev));
+  }, [stopMeterAndTracks]);
+
+  const transcribeDictation = useCallback(
+    async (file: File) => {
+      setDictatePhase('transcribing');
+      setDictateError(null);
+      try {
+        const res = await transcribeAudioSnippet(file);
+        const text = res.text.trim();
+        setFailedDictation(null);
+        setTranscript(text);
+        setDictatePhase('ready');
+        if (text) {
+          const copied = await copyToClipboard(text);
+          reportCopy(copied);
+        }
+      } catch (err) {
+        // Keep the audio so a transient provider failure never loses the dictation.
+        setFailedDictation(file);
+        setDictatePhase('idle');
+        setDictateError(err instanceof Error ? err.message : 'Dictation transcription failed.');
+      }
+    },
+    [reportCopy],
+  );
+
   useEffect(() => {
     if (isTauriDesktop() && !hasCustomApiBaseUrl()) {
       void getSidecarStatus().then((sc) => {
@@ -132,25 +181,25 @@ export function QuickLauncherWindow() {
       });
     }
 
-    if (isTauriDesktop()) {
-      void consumePendingLauncherMode().then((pending) => {
-        if (pending === 'ask' || pending === 'dictate') {
-          setMode(pending);
+    const unlisten = listenDesktopEvent<string>(
+      'cadence://launcher-mode',
+      (incoming) => {
+        if (incoming === 'ask' || incoming === 'dictate') {
+          setMode(incoming);
         }
-      });
-    }
-
-    const unlisten = listenDesktopEvent<string>('cadence://launcher-mode', (incoming) => {
-      if (incoming === 'ask' || incoming === 'dictate') {
-        setMode(incoming);
-      }
-    });
+      },
+      () => {
+        void consumePendingLauncherMode().then((pending) => {
+          if (pending === 'ask' || pending === 'dictate') setMode(pending);
+        });
+      },
+    );
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isTauriDesktop()) {
         e.preventDefault();
         askAbortRef.current?.abort();
-        stopMeterAndTracks();
+        discardDictation();
         void hideNamedWindow('launcher');
       }
     };
@@ -161,9 +210,9 @@ export function QuickLauncherWindow() {
       window.removeEventListener('keydown', onKeyDown);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       askAbortRef.current?.abort();
-      stopMeterAndTracks();
+      discardDictation();
     };
-  }, [stopMeterAndTracks]);
+  }, [discardDictation]);
 
   useEffect(() => {
     if (mode === 'ask') {
@@ -172,6 +221,10 @@ export function QuickLauncherWindow() {
   }, [mode]);
 
   const handleStartDictation = async () => {
+    if (startingRef.current || recorderRef.current?.state === 'recording') return;
+    startingRef.current = true;
+    cancelStartRef.current = false;
+    setFailedDictation(null);
     setDictateError(null);
     setNoteSaved(false);
     elapsedRef.current = 0;
@@ -187,7 +240,12 @@ export function QuickLauncherWindow() {
     }
 
     try {
-      const stream = await requestMicrophoneStream('');
+      const stream = await requestMicrophoneStream(loadPreferredMicId());
+      if (cancelStartRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        if (ctx) void ctx.close().catch(() => undefined);
+        return;
+      }
       streamRef.current = stream;
 
       if (ctx) {
@@ -248,20 +306,8 @@ export function QuickLauncherWindow() {
 
         setDictatePhase('transcribing');
         void (async () => {
-          try {
-            const { file } = await finalizeRecording(captured, capMime, capDuration);
-            const res = await transcribeAudioSnippet(file);
-            const text = res.text.trim();
-            setTranscript(text);
-            setDictatePhase('ready');
-            if (text) {
-              const copied = await copyToClipboard(text);
-              reportCopy(copied);
-            }
-          } catch (err) {
-            setDictatePhase('idle');
-            setDictateError(err instanceof Error ? err.message : 'Dictation transcription failed.');
-          }
+          const { file } = await finalizeRecording(captured, capMime, capDuration);
+          await transcribeDictation(file);
         })();
       };
 
@@ -276,7 +322,21 @@ export function QuickLauncherWindow() {
       stopMeterAndTracks();
       setDictatePhase('idle');
       setDictateError(err instanceof Error ? err.message : 'Unable to access microphone.');
+    } finally {
+      startingRef.current = false;
     }
+  };
+
+  const handleSaveFailedDictation = () => {
+    if (!failedDictation) return;
+    const url = URL.createObjectURL(failedDictation);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = failedDictation.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleStopDictation = () => {
@@ -368,7 +428,7 @@ export function QuickLauncherWindow() {
 
   const handleClose = () => {
     askAbortRef.current?.abort();
-    stopMeterAndTracks();
+    discardDictation();
     if (isTauriDesktop()) {
       void hideNamedWindow('launcher');
     } else {
@@ -529,7 +589,27 @@ export function QuickLauncherWindow() {
             className="p-2.5 rounded-[11px] text-[12px]"
             style={{ backgroundColor: 'var(--accent-danger-soft)', color: 'var(--accent-danger)' }}
           >
-            {dictateError}
+            <p>{dictateError}</p>
+            {failedDictation && (
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void transcribeDictation(failedDictation)}
+                  className="h-7 px-3 rounded-full text-[11px] font-semibold press-scale"
+                  style={{ backgroundColor: 'var(--accent-blue)', color: 'var(--bg-canvas)' }}
+                >
+                  Retry transcription
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveFailedDictation}
+                  className="h-7 px-3 rounded-full text-[11px] font-semibold press-scale"
+                  style={{ backgroundColor: 'var(--bg-parchment)', color: 'var(--ink-primary)' }}
+                >
+                  Save WAV
+                </button>
+              </div>
+            )}
           </div>
         )}
 

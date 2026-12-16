@@ -18,6 +18,8 @@ import {
   pickSupportedAudioMimeType,
   requestMicrophoneStream,
   resolveAudioDeviceLabel,
+  loadPreferredMicId,
+  savePreferredMicId,
 } from '../lib/audioRecorder';
 
 interface AudioRecorderProps {
@@ -80,7 +82,7 @@ export function AudioRecorder({
   const [phase, setPhase] = useState<RecorderPhase>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [allDevices, setAllDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(() => loadPreferredMicId());
   const [activeInputLabel, setActiveInputLabel] = useState<string | null>(null);
   const [trackMuted, setTrackMuted] = useState(false);
   const [noSignalWarning, setNoSignalWarning] = useState(false);
@@ -611,6 +613,7 @@ export function AudioRecorder({
           onChange={(e) => {
             const nextId = e.target.value;
             setSelectedDeviceId(nextId);
+            savePreferredMicId(nextId);
             if (phase === 'testing') {
               void startMicTest(nextId);
             }

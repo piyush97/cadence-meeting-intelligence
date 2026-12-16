@@ -48,6 +48,26 @@ export function resolveAudioDeviceLabel(
   return 'System default microphone';
 }
 
+const PREFERRED_MIC_STORAGE_KEY = 'cadence.preferredMicDeviceId';
+
+/** Microphone chosen in the Record dialog, shared with the pill and launcher windows. */
+export function loadPreferredMicId(): string {
+  try {
+    return localStorage.getItem(PREFERRED_MIC_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function savePreferredMicId(deviceId: string): void {
+  try {
+    if (deviceId) localStorage.setItem(PREFERRED_MIC_STORAGE_KEY, deviceId);
+    else localStorage.removeItem(PREFERRED_MIC_STORAGE_KEY);
+  } catch {
+    // Storage unavailable (private mode); fall back to the system default.
+  }
+}
+
 export async function requestMicrophoneStream(selectedDeviceId: string): Promise<MediaStream> {
   const baseAudio: MediaTrackConstraints = {
     echoCancellation: false,

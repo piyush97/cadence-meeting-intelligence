@@ -246,6 +246,11 @@ export async function streamChatQuery(params: {
     reader.releaseLock();
   }
 
+  // null is reserved for a user abort; an EOF without `done` means the server
+  // or a proxy dropped the stream, so the partial text was never verified.
+  if (finalResponse === null && !params.signal?.aborted) {
+    throw new Error('The answer stream ended before completion; the partial answer was not verified.');
+  }
   return finalResponse;
 }
 
