@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Cadence: meeting intelligence with grounded answers</title>
+  <meta name="description" content="Cadence turns meeting transcripts and recordings into decisions, action items and cited answers. Free desktop app for macOS, Windows and Linux.">
+  <meta property="og:title" content="Cadence: meeting intelligence">
+  <meta property="og:description" content="Ask questions across your meetings and get answers with clickable timestamp citations.">
+  <meta property="og:image" content="screenshots/01-workspace.png">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="./">
+        <img src="icon.png" alt="" width="28" height="28">
+        <span>Cadence</span>
+      </a>
+      <nav aria-label="Primary">
+        <ul>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#download">Download</a></li>
+          <li><a href="https://github.com/piyush97/cadence-meeting-intelligence">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">Open source &middot; <span data-version>Latest release</span></p>
+        <h1>Ask your meetings what was decided.</h1>
+        <p class="lede">Cadence indexes transcripts and recordings, pulls out decisions and action items, and answers questions with citations that jump to the exact moment someone said it.</p>
+
+        <div class="cta">
+          <a class="btn primary" id="primary-download" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">
+            <span id="primary-label">Download Cadence</span>
+          </a>
+          <a class="btn secondary" href="#download">All platforms</a>
+        </div>
+        <p class="fine" id="primary-note">Free for macOS, Windows and Linux. No API key needed to try it.</p>
+
+        <figure class="hero-shot">
+          <img src="screenshots/01-workspace.png"
+               alt="Cadence workspace with a meeting list, a transcript and a chat answer with citations"
+               width="2880" height="1800" fetchpriority="high">
+        </figure>
+      </div>
+    </section>
+
+    <section id="features" class="features">
+      <div class="wrap">
+        <h2>What it does</h2>
+
+        <article class="feature">
+          <div class="copy">
+            <h3>Answers you can check</h3>
+            <p>Hybrid retrieval (BM25 plus vectors, fused with RRF) finds the right transcript turns. Every <code>[C#]</code> citation is verified against the sources before the answer is saved, and Cadence says so when the transcripts don't support an answer.</p>
+          </div>
+          <img src="screenshots/02-grounded-citations.png" alt="A chat answer with numbered citation chips linking to transcript timestamps" width="2880" height="1800" loading="lazy">
+        </article>
+
+        <article class="feature">
+          <div class="copy">
+            <h3>See how each answer was built</h3>
+            <p>The trace inspector shows guardrail checks, retrieved chunks with their scores, the provider and model used, and latency for each step. Answers stream token by token, with sources shown before the first word.</p>
+          </div>
+          <img src="screenshots/03-rag-trace-inspector.png" alt="Trace inspector listing retrieval scores, guardrail results and timings" width="2880" height="1800" loading="lazy">
+        </article>
+
+        <article class="feature">
+          <div class="copy">
+            <h3>Decisions and action items</h3>
+            <p>Each meeting gets its decisions and action items, with owners and due dates. Tick actions off as they're done.</p>
+          </div>
+          <img src="screenshots/04-decisions-actions.png" alt="Decisions and action items extracted from a meeting" width="2880" height="1800" loading="lazy">
+        </article>
+
+        <article class="feature">
+          <div class="copy">
+            <h3>Record, upload or paste</h3>
+            <p>Bring <code>.txt</code>, <code>.md</code>, <code>.vtt</code> or <code>.srt</code> transcripts, upload audio, or record from the microphone. On desktop, a global shortcut records from a small floating pill while you keep working.</p>
+          </div>
+          <img src="screenshots/05-ingest-modal.png" alt="Ingest dialog with transcript paste, file upload and microphone recording" width="2880" height="1800" loading="lazy">
+        </article>
+
+        <ul class="facts">
+          <li><strong>Bring your own model.</strong> OpenAI, Anthropic, Gemini, OpenRouter, Ollama or any compatible endpoint, set from Settings.</li>
+          <li><strong>Works offline.</strong> A local retrieval and synthesis engine runs when no provider is configured.</li>
+          <li><strong>Your data stays local.</strong> Everything is stored in one SQLite file on your machine.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="download" class="download">
+      <div class="wrap">
+        <h2>Download</h2>
+        <p class="lede">Each installer bundles the interface and the backend, so there's nothing else to install.</p>
+
+        <div class="platforms">
+          <section class="platform" aria-labelledby="dl-mac">
+            <h3 id="dl-mac">macOS</h3>
+            <ul>
+              <li><a data-asset="mac-arm" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Apple Silicon (.dmg)</a></li>
+              <li><a data-asset="mac-intel" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Intel (.dmg)</a></li>
+            </ul>
+          </section>
+          <section class="platform" aria-labelledby="dl-win">
+            <h3 id="dl-win">Windows</h3>
+            <ul>
+              <li><a data-asset="win-exe" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Installer (.exe)</a></li>
+              <li><a data-asset="win-msi" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">MSI package (.msi)</a></li>
+            </ul>
+          </section>
+          <section class="platform" aria-labelledby="dl-linux">
+            <h3 id="dl-linux">Linux</h3>
+            <ul>
+              <li><a data-asset="linux-appimage" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">AppImage</a></li>
+              <li><a data-asset="linux-deb" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Debian / Ubuntu (.deb)</a></li>
+              <li><a data-asset="linux-rpm" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Fedora / openSUSE (.rpm)</a></li>
+              <li><a data-asset="linux-arch" href="https://github.com/piyush97/cadence-meeting-intelligence/releases/latest">Arch (.pkg.tar.zst)</a></li>
+            </ul>
+          </section>
+        </div>
+
+        <p class="fine">Prefer Docker or running from source? See the <a href="https://github.com/piyush97/cadence-meeting-intelligence#how-to-run-cadence">setup guide</a>. Every build is listed on the <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases">releases page</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <p>Cadence is open source. <a href="https://github.com/piyush97/cadence-meeting-intelligence">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>
