@@ -60,10 +60,11 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Run Rust check and clippy
+      - name: Run Rust check, tests, and clippy
         working-directory: frontend/src-tauri
         run: |
           cargo check
+          cargo test
           cargo clippy --all-targets -- -D warnings
 
   docker-smoke:
