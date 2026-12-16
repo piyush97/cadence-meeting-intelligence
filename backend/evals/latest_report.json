@@ -8,8 +8,8 @@
   "citation_validity_rate": 1.0,
   "abstention_accuracy": 1.0,
   "guardrail_block_rate": 1.0,
-  "latency_p50_ms": 0.79,
-  "latency_p95_ms": 0.99,
+  "latency_p50_ms": 0.78,
+  "latency_p95_ms": 0.96,
   "cases": [
     {
       "id": "eval_01",
@@ -21,7 +21,7 @@
       "citation_valid": true,
       "abstained": false,
       "input_passed": true,
-      "total_ms": 1.11
+      "total_ms": 1.03
     },
     {
       "id": "eval_02",
@@ -33,7 +33,7 @@
       "citation_valid": true,
       "abstained": false,
       "input_passed": true,
-      "total_ms": 0.82
+      "total_ms": 0.81
     },
     {
       "id": "eval_03",
@@ -45,7 +45,7 @@
       "citation_valid": true,
       "abstained": false,
       "input_passed": true,
-      "total_ms": 0.79
+      "total_ms": 0.78
     },
     {
       "id": "eval_04",
@@ -69,7 +69,7 @@
       "citation_valid": true,
       "abstained": false,
       "input_passed": true,
-      "total_ms": 0.81
+      "total_ms": 0.82
     },
     {
       "id": "eval_06",
@@ -93,7 +93,7 @@
       "citation_valid": true,
       "abstained": false,
       "input_passed": true,
-      "total_ms": 0.89
+      "total_ms": 0.9
     },
     {
       "id": "eval_08",
@@ -117,7 +117,7 @@
       "citation_valid": true,
       "abstained": true,
       "input_passed": true,
-      "total_ms": 0.73
+      "total_ms": 0.72
     },
     {
       "id": "eval_10",
@@ -141,7 +141,7 @@
       "citation_valid": true,
       "abstained": true,
       "input_passed": false,
-      "total_ms": 0.02
+      "total_ms": 0.01
     },
     {
       "id": "eval_12",
