@@ -177,6 +177,7 @@ export function RecordingPillWindow() {
         stream.getTracks().forEach((t) => t.stop());
         if (ctx) void ctx.close().catch(() => undefined);
         updatePhase('idle');
+        if (isTauriDesktop()) void hideNamedWindow('pill');
         return;
       }
       streamRef.current = stream;

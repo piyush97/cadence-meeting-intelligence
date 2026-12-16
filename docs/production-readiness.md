@@ -4,7 +4,7 @@ Current status for single-node Docker, self-hosted container deployment, and sta
 
 ## Verified in this repository
 
-- **Automated tests (`backend/tests/`):** 46 `pytest` unit and FastAPI integration tests covering transcript parsing, turn-aware chunking, FTS5 query sanitization, hybrid RRF ranking, prompt-injection & citation guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, verification, provider fallback, no write lock held during streaming), CORS header behavior, `X-Request-Id` correlation headers, and full HTTP CRUD + chat + trace routes. Rust unit tests cover the desktop CLI/control-socket protocol.
+- **Automated tests (`backend/tests/`):** 47 `pytest` unit and FastAPI integration tests covering transcript parsing, turn-aware chunking, FTS5 query sanitization, hybrid RRF ranking, prompt-injection & citation guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, verification, provider fallback, no write lock held during streaming), CORS header behavior, `X-Request-Id` correlation headers, and full HTTP CRUD + chat + trace routes. Rust unit tests cover the desktop CLI/control-socket protocol.
 - **RAG evaluation gate (`backend/evals/run_eval.py`):** 12 golden cases (factual, speaker attribution, cross-meeting, unanswerable abstention, prompt-injection defense) enforced in CI and CD.
 - **Container hardening (`backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`):**
   - Backend image runs as unprivileged system user `cadence` (`uid=100`, `gid=101`) with `uv sync --no-dev --frozen` and an HTTP `/api/health` Docker `HEALTHCHECK`.

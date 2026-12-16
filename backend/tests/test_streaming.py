@@ -373,3 +373,30 @@ def test_chat_stream_holds_no_write_lock_while_llm_streams(tmp_path: Path):
         assert observed["writable"] is True
         conv_id = events[-1][1]["conversation_id"]
         assert client.get(f"/api/conversations/{conv_id}").status_code == 200
+
+
+@pytest.mark.anyio
+async def test_openai_compat_stream_retries_without_stream_options(monkeypatch: pytest.MonkeyPatch):
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        bodies.append(body)
+        if "stream_options" in body:
+            return httpx.Response(400, json={"error": {"message": "unknown field stream_options"}})
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        )
+
+    _patch_async_client(monkeypatch, handler)
+    provider = OpenAICompatLLMProvider(
+        provider_name="ollama",
+        base_url="http://localhost:11434/v1",
+        api_key="",
+        model_name="llama3.2",
+    )
+    chunks = [c async for c in provider.chat_stream([{"role": "user", "content": "q"}])]
+    assert [c.delta for c in chunks if c.delta] == ["ok"]
+    assert len(bodies) == 2 and "stream_options" not in bodies[1]

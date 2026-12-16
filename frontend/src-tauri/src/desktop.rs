@@ -361,10 +361,13 @@ pub fn start_control_server(app: &AppHandle) {
 
 fn handle_control_connection(mut stream: TcpStream, app: &AppHandle, expected_token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    // Read until the end of the headers; a single read() may return a partial request.
+    // Read until the end of the headers; a single read() may return a partial
+    // request. One overall deadline stops a slow client from stalling the
+    // single-threaded control server.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
-    loop {
+    while std::time::Instant::now() < deadline {
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => {

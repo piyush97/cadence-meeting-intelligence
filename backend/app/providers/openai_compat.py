@@ -131,39 +131,46 @@ class OpenAICompatLLMProvider(LLMProvider):
         accumulated_chars = 0
 
         async with httpx.AsyncClient(timeout=stream_timeout) as client:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-            ) as resp:
-                resp.raise_for_status()
-                async for raw_line in resp.aiter_lines():
-                    line = raw_line.strip()
-                    if not line or not line.startswith("data:"):
+            plain_payload = {k: v for k, v in payload.items() if k != "stream_options"}
+            for attempt_payload in (payload, plain_payload):
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=attempt_payload,
+                ) as resp:
+                    if attempt_payload is not plain_payload and resp.status_code in (400, 422):
+                        # Some OpenAI-compatible servers reject stream_options; retry without it.
+                        await resp.aread()
                         continue
-                    payload_str = line[5:].strip()
-                    if payload_str == "[DONE]":
-                        break
-                    try:
-                        chunk_data = json.loads(payload_str)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(chunk_data.get("error"), dict):
-                        err_msg = chunk_data["error"].get("message") or "Upstream stream error"
-                        raise ValueError(str(err_msg))
-                    usage = chunk_data.get("usage") or {}
-                    if usage:
-                        prompt_tokens = int(usage.get("prompt_tokens") or prompt_tokens)
-                        completion_tokens = int(usage.get("completion_tokens") or completion_tokens)
-                    choices = chunk_data.get("choices") or []
-                    if not choices:
-                        continue
-                    delta_obj = choices[0].get("delta") or {}
-                    delta_text = _extract_text_parts(delta_obj.get("content", ""))
-                    if delta_text:
-                        accumulated_chars += len(delta_text)
-                        yield LLMStreamChunk(delta=delta_text)
+                    resp.raise_for_status()
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        payload_str = line[5:].strip()
+                        if payload_str == "[DONE]":
+                            break
+                        try:
+                            chunk_data = json.loads(payload_str)
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(chunk_data.get("error"), dict):
+                            err_msg = chunk_data["error"].get("message") or "Upstream stream error"
+                            raise ValueError(str(err_msg))
+                        usage = chunk_data.get("usage") or {}
+                        if usage:
+                            prompt_tokens = int(usage.get("prompt_tokens") or prompt_tokens)
+                            completion_tokens = int(usage.get("completion_tokens") or completion_tokens)
+                        choices = chunk_data.get("choices") or []
+                        if not choices:
+                            continue
+                        delta_obj = choices[0].get("delta") or {}
+                        delta_text = _extract_text_parts(delta_obj.get("content", ""))
+                        if delta_text:
+                            accumulated_chars += len(delta_text)
+                            yield LLMStreamChunk(delta=delta_text)
+                break
 
         if prompt_tokens == 0:
             prompt_tokens = max(1, sum(len(m.get("content", "").split()) for m in messages))

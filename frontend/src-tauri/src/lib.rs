@@ -480,6 +480,10 @@ pub fn run() {
                 {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if label == "main" {
+                    // The hidden overlay windows keep Tauri's window map non-empty,
+                    // so closing main would otherwise leave an invisible process.
+                    window.app_handle().exit(0);
                 }
             }
         })

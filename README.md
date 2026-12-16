@@ -242,7 +242,7 @@ Run the full check suite locally with no API keys required:
 # 1. Backend lint (Ruff)
 cd backend && uv run ruff check app tests evals
 
-# 2. Unit & FastAPI integration tests (46 tests, including SSE streaming and provider fallback)
+# 2. Unit & FastAPI integration tests (47 tests, including SSE streaming and provider fallback)
 cd backend && uv run pytest -v
 
 # 3. Automated 12-case RAG evaluation harness
@@ -262,7 +262,7 @@ docker compose config -q
 
 GitHub Actions automates validation, container publishing, and installer builds across three workflows:
 
-- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — Ruff lint, 46 pytest tests, the 12-case local RAG eval gate, frontend `tsc -b && vite build`, Rust `cargo check` + `cargo test` + `cargo clippy -D warnings`, and a live `docker compose up -d --build` smoke test.
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — Ruff lint, 47 pytest tests, the 12-case local RAG eval gate, frontend `tsc -b && vite build`, Rust `cargo check` + `cargo test` + `cargo clippy -D warnings`, and a live `docker compose up -d --build` smoke test.
 - **CD ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)):** Runs on merges to `main` and version tags (`v*`) — gates on tests and evals, then publishes `ghcr.io/<owner>/cadence-backend` and `ghcr.io/<owner>/cadence-frontend` container images to GitHub Container Registry (and triggers `secrets.DEPLOY_WEBHOOK_URL` if configured).
 - **Desktop Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Builds bundled installers on `v*` tags across Windows, macOS, Debian, Fedora/RHEL, AppImage, and Arch Linux.
 
@@ -285,7 +285,7 @@ For the full production hardening verification and multi-tenant launch checklist
 
 What I enforced:
 - Strict TypeScript (`tsc -b`), Pydantic v2 schemas, `Annotated` FastAPI dependencies, and Ruff (`E, F, I, UP, B`) with zero lint errors.
-- 46 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, citation verification, provider fallback, and a regression test that the stream holds no SQLite write lock), CORS/request-ID headers, and the full HTTP lifecycle. On top of that, the 12-case RAG eval harness, Rust unit tests for the CLI/control protocol, and GitHub Actions CI/CD.
+- 47 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, citation verification, provider fallback, and a regression test that the stream holds no SQLite write lock), CORS/request-ID headers, and the full HTTP lifecycle. On top of that, the 12-case RAG eval harness, Rust unit tests for the CLI/control protocol, and GitHub Actions CI/CD.
 - Native `<dialog>` modals (`showModal()`, `closedby="any"` with a pointer-bounds fallback, `overscroll-behavior: contain`), IME-safe `Enter` submission in chat, system/light/dark `color-scheme` support, and visible `:focus-visible` focus rings.
 - Multi-stage Nginx frontend build and a Python 3.12 `uv` backend image with `ffmpeg` and container healthchecks.
 

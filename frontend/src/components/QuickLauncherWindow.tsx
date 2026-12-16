@@ -306,8 +306,13 @@ export function QuickLauncherWindow() {
 
         setDictatePhase('transcribing');
         void (async () => {
-          const { file } = await finalizeRecording(captured, capMime, capDuration);
-          await transcribeDictation(file);
+          try {
+            const { file } = await finalizeRecording(captured, capMime, capDuration);
+            await transcribeDictation(file);
+          } catch (err) {
+            setDictatePhase('idle');
+            setDictateError(err instanceof Error ? err.message : 'Could not process the recording.');
+          }
         })();
       };
 
