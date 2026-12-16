@@ -154,6 +154,8 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
   const [clearTrKey, setClearTrKey] = useState(false);
   const [trModel, setTrModel] = useState('whisper-1');
   const [showTrKey, setShowTrKey] = useState(false);
+  const [fetchedTrModels, setFetchedTrModels] = useState<string[]>([]);
+  const [fetchingTrModels, setFetchingTrModels] = useState(false);
 
   const [testingTarget, setTestingTarget] = useState<'chat' | 'embeddings' | 'transcription' | null>(null);
   const [testResult, setTestResult] = useState<ProviderTestResponse | null>(null);
@@ -248,9 +250,14 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
     if (p.id === 'openai' || p.id === 'gemini') {
       setTrMode('same_as_chat');
       setTrModel(p.id === 'gemini' ? 'gemini-2.5-flash' : 'whisper-1');
+    } else if (p.id === 'cliproxyapi' || p.id === 'openrouter') {
+      setTrMode('openai_chat_audio');
+      setTrBaseUrl(p.default_base_url);
+      setTrModel(p.id === 'openrouter' ? 'google/gemini-2.5-flash' : 'gemini-2.5-flash');
     } else if (!p.supports_transcription && trMode === 'same_as_chat') {
       setTrMode('none');
     }
+    setFetchedTrModels([]);
   };
 
   const buildPayload = (): ProviderSettingsUpdatePayload => ({
@@ -302,6 +309,30 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
       setErrorMessage(err instanceof Error ? err.message : 'Failed to fetch models.');
     } finally {
       setFetchingModels(false);
+    }
+  };
+
+  const handleFetchTrModels = async () => {
+    setErrorMessage(null);
+    setFetchingTrModels(true);
+    try {
+      const trProtocol: ProviderProtocol = trMode === 'gemini' ? 'gemini' : 'openai';
+      const resp = await fetchProviderModels({
+        protocol: trProtocol,
+        base_url: trBaseUrl.trim(),
+        api_key: trApiKey.trim() ? trApiKey.trim() : null,
+        section: 'transcription',
+      });
+      if (!resp.ok) {
+        setErrorMessage(resp.error || 'Unable to fetch transcription models from this endpoint.');
+      } else {
+        setFetchedTrModels(resp.models);
+        setStatusMessage(`Loaded ${resp.models.length} transcription models.`);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to fetch transcription models.');
+    } finally {
+      setFetchingTrModels(false);
     }
   };
 
@@ -692,6 +723,7 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
 
       {/* Embeddings & Transcription */}
       <details
+        open
         className="rounded-[18px] p-4 border"
         style={{
           borderColor: 'var(--border-hairline)',
@@ -720,11 +752,21 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
               onChange={(e) => {
                 const m = e.target.value as TranscriptionMode;
                 setTrMode(m);
+                setFetchedTrModels([]);
                 if (m === 'openai') {
                   if (!trBaseUrl) setTrBaseUrl('https://api.openai.com/v1');
                   if (!trModel || trModel === 'gemini-2.5-flash') setTrModel('whisper-1');
+                } else if (m === 'openai_chat_audio') {
+                  if (!trBaseUrl || trBaseUrl === 'https://api.openai.com/v1') {
+                    setTrBaseUrl(chatBaseUrl || 'http://127.0.0.1:8317/v1');
+                  }
+                  if (!trModel || trModel === 'whisper-1') setTrModel('gemini-2.5-flash');
                 } else if (m === 'gemini') {
-                  setTrBaseUrl('https://generativelanguage.googleapis.com');
+                  setTrBaseUrl(
+                    chatBaseUrl && protocol === 'gemini'
+                      ? chatBaseUrl
+                      : 'https://generativelanguage.googleapis.com',
+                  );
                   setTrModel('gemini-2.5-flash');
                 }
               }}
@@ -736,12 +778,13 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
               }}
             >
               <option value="none">Disabled (transcript text / local recording download only)</option>
-              <option value="same_as_chat">Same as Chat connection (OpenAI-compat or Gemini)</option>
-              <option value="openai">Custom OpenAI-compatible Whisper (OpenAI / Groq / CLIProxyAPI)</option>
-              <option value="gemini">Google Gemini multimodal audio</option>
+              <option value="same_as_chat">Same as Chat connection (auto Whisper / Multimodal / Gemini)</option>
+              <option value="openai">OpenAI-compatible Whisper (/audio/transcriptions, auto-fallback)</option>
+              <option value="openai_chat_audio">Multimodal Chat Audio (/chat/completions — CLIProxyAPI / OpenRouter / Gemini / GPT-4o)</option>
+              <option value="gemini">Google Gemini native (/v1beta generateContent)</option>
             </select>
 
-            {(trMode === 'openai' || trMode === 'gemini') && (
+            {(trMode === 'openai' || trMode === 'openai_chat_audio' || trMode === 'gemini') && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label
@@ -775,29 +818,72 @@ export function ProviderSettingsSection({ open, onSaved }: ProviderSettingsSecti
                   >
                     Transcription Model
                   </label>
-                  <input
-                    id="byok-tr-model"
-                    type="text"
-                    list={trModelListId}
-                    value={trModel}
-                    onChange={(e) => setTrModel(e.target.value)}
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder="whisper-1"
-                    className="w-full px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
-                    style={{
-                      borderColor: 'var(--border-hairline)',
-                      backgroundColor: 'var(--bg-canvas)',
-                      color: 'var(--ink-primary)',
-                    }}
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      id="byok-tr-model"
+                      type="text"
+                      list={trModelListId}
+                      value={trModel}
+                      onChange={(e) => setTrModel(e.target.value)}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder={trMode === 'openai' ? 'whisper-1' : 'gemini-2.5-flash'}
+                      className="flex-1 min-w-0 px-3 py-1.5 rounded-[11px] border text-[12px] font-mono-tabular outline-none"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        color: 'var(--ink-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={fetchingTrModels}
+                      onClick={() => void handleFetchTrModels()}
+                      title="Fetch models from transcription endpoint"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[11px] border text-[11px] font-semibold press-scale disabled:opacity-50 shrink-0"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        color: 'var(--ink-primary)',
+                      }}
+                    >
+                      <RefreshCw className={`w-3 h-3 ${fetchingTrModels ? 'animate-spin' : ''}`} />
+                      Fetch
+                    </button>
+                  </div>
                   <datalist id={trModelListId}>
+                    <option value="gemini-2.5-flash" />
+                    <option value="google/gemini-2.5-flash" />
                     <option value="whisper-1" />
                     <option value="gpt-4o-mini-transcribe" />
                     <option value="whisper-large-v3-turbo" />
-                    <option value="gemini-2.5-flash" />
+                    <option value="gpt-4o-audio-preview" />
                   </datalist>
+                  {fetchedTrModels.length > 0 && (
+                    <select
+                      aria-label="Choose fetched transcription model"
+                      value={fetchedTrModels.includes(trModel) ? trModel : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setTrModel(e.target.value);
+                      }}
+                      className="mt-1.5 w-full px-2.5 py-1.5 rounded-[11px] border text-[11px] font-mono-tabular outline-none"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        color: 'var(--ink-primary)',
+                      }}
+                    >
+                      <option value="">
+                        Pick from {fetchedTrModels.length} models…
+                      </option>
+                      {fetchedTrModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <div className="flex items-center justify-between mb-1">

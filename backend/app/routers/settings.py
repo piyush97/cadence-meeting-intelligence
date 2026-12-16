@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request
 
 from app.db import get_connection
 from app.deps import ProviderConfigDep, SettingsDep
+from app.ingestion.transcriber import make_silence_wav_bytes, transcribe_audio_bytes
 from app.providers.anthropic_compat import build_anthropic_endpoint, build_anthropic_headers
 from app.providers.factory import (
     build_direct_chat_provider,
@@ -17,6 +18,7 @@ from app.providers.factory import (
     build_providers_from_config,
     redact_secret_text,
 )
+from app.providers.gemini import normalize_gemini_base_url
 from app.providers.openai_compat import build_openai_headers, normalize_openai_base_url
 from app.schemas import (
     ProviderModelsRequest,
@@ -86,6 +88,7 @@ async def api_update_provider_settings(
 async def api_test_provider_connection(
     body: ProviderTestRequest,
     provider_config: ProviderConfigDep,
+    settings: SettingsDep,
 ):
     candidate = merge_provider_config_update(
         provider_config,
@@ -189,18 +192,12 @@ async def api_test_provider_connection(
         )
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            if tr_proto == "openai":
-                norm_url = normalize_openai_base_url(tr_url)
-                headers = build_openai_headers(norm_url, tr_key)
-                resp = await client.get(f"{norm_url}/models", headers=headers)
-                # Some proxies don't implement GET /models (404/405), only fail hard on auth/connection errors
-                if resp.status_code in (401, 403):
-                    resp.raise_for_status()
-            else:
-                url = f"{tr_url.rstrip('/')}/v1beta/models"
-                resp = await client.get(url, params={"key": tr_key})
-                resp.raise_for_status()
+        await transcribe_audio_bytes(
+            make_silence_wav_bytes(0.25),
+            "probe.wav",
+            settings,
+            provider_config=candidate,
+        )
         elapsed = round((time.perf_counter() - t0) * 1000, 1)
         return ProviderTestResponse(
             ok=True,
@@ -208,17 +205,18 @@ async def api_test_provider_connection(
             latency_ms=elapsed,
             provider=tr_proto,
             model=tr_model,
-            message=f"Transcription endpoint reachable ({tr_proto} / {tr_model}) in {elapsed} ms.",
+            message=f"Transcription ready ({tr_proto} / {tr_model}) in {elapsed} ms.",
         )
     except Exception as exc:
         elapsed = round((time.perf_counter() - t0) * 1000, 1)
+        safe_msg = redact_secret_text(str(exc), secrets).strip() or type(exc).__name__
         return ProviderTestResponse(
             ok=False,
             target="transcription",
             latency_ms=elapsed,
             provider=tr_proto,
             model=tr_model,
-            message=redact_secret_text(str(exc), secrets),
+            message=safe_msg,
         )
 
 
@@ -292,7 +290,7 @@ async def api_list_provider_models(
                 return ProviderModelsResponse(ok=True, models=models)
 
             # Gemini
-            url = f"{base_url.rstrip('/')}/v1beta/models"
+            url = f"{normalize_gemini_base_url(base_url)}/v1beta/models"
             resp = await client.get(url, params={"key": resolved_key} if resolved_key else None)
             resp.raise_for_status()
             raw_items = resp.json().get("models") or []

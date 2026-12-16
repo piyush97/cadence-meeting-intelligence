@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -17,6 +19,7 @@ from app.schemas import (
     MeetingDetailOut,
     MeetingIngestTextRequest,
     MeetingSummaryOut,
+    SnippetTranscriptionOut,
 )
 from app.services.meetings import (
     delete_meeting,
@@ -25,6 +28,7 @@ from app.services.meetings import (
     list_meetings,
     update_action_item_status,
 )
+from app.services.provider_config import resolve_effective_transcription
 
 router = APIRouter(prefix="/api", tags=["meetings"])
 
@@ -147,14 +151,17 @@ async def api_upload_audio(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        safe_msg = redact_secret_text(
-            str(exc),
-            (
-                settings.gemini_api_key,
-                settings.openai_api_key,
-                provider_config.chat.api_key,
-                provider_config.transcription.api_key,
-            ),
+        safe_msg = (
+            redact_secret_text(
+                str(exc),
+                (
+                    settings.gemini_api_key,
+                    settings.openai_api_key,
+                    provider_config.chat.api_key,
+                    provider_config.transcription.api_key,
+                ),
+            ).strip()
+            or type(exc).__name__
         )
         raise HTTPException(status_code=502, detail=f"Audio transcription failed: {safe_msg}") from exc
 
@@ -171,6 +178,69 @@ async def api_upload_audio(
             llm=providers.llm,
             embeddings=providers.embeddings,
         )
+
+
+_TIMESTAMP_PREFIX_RE = re.compile(r"^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*")
+_GENERIC_SPEAKER_RE = re.compile(r"^\s*Speaker(?:\s+\d+)?\s*:\s*", re.I)
+
+
+def _clean_dictation_text(raw: str) -> str:
+    """Strip synthetic `[MM:SS]` and generic `Speaker:` prefixes for clean clipboard dictation."""
+    lines: list[str] = []
+    for line in raw.splitlines():
+        cleaned = _TIMESTAMP_PREFIX_RE.sub("", line.strip())
+        cleaned = _GENERIC_SPEAKER_RE.sub("", cleaned).strip()
+        if cleaned:
+            lines.append(cleaned)
+    return "\n".join(lines).strip()
+
+
+@router.post("/meetings/transcribe-snippet", response_model=SnippetTranscriptionOut)
+async def api_transcribe_snippet(
+    settings: SettingsDep,
+    provider_config: ProviderConfigDep,
+    file: Annotated[UploadFile, File()],
+):
+    filename = file.filename or "dictation.wav"
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=422, detail="Uploaded audio file is empty.")
+
+    t0 = time.perf_counter()
+    try:
+        transcript_text = await transcribe_audio_bytes(
+            audio_bytes,
+            filename,
+            settings,
+            provider_config=provider_config,
+        )
+    except TranscriptionConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        safe_msg = (
+            redact_secret_text(
+                str(exc),
+                (
+                    settings.gemini_api_key,
+                    settings.openai_api_key,
+                    provider_config.chat.api_key,
+                    provider_config.transcription.api_key,
+                ),
+            ).strip()
+            or type(exc).__name__
+        )
+        raise HTTPException(status_code=502, detail=f"Audio transcription failed: {safe_msg}") from exc
+
+    latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    eff_proto, _, _, eff_model = resolve_effective_transcription(provider_config)
+    return SnippetTranscriptionOut(
+        text=_clean_dictation_text(transcript_text),
+        provider=eff_proto or provider_config.transcription.mode or "configured",
+        model=eff_model or provider_config.transcription.model or "",
+        latency_ms=latency_ms,
+    )
 
 
 @router.delete("/meetings/{meeting_id}")

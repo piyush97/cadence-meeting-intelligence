@@ -6,14 +6,16 @@ so tests remain fast, reproducible, and zero-cost.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import numpy as np
 
-from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
+from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse, LLMStreamChunk
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
@@ -236,6 +238,32 @@ class LocalExtractiveLLMProvider(LLMProvider):
             completion_tokens=len(answer.split()),
             model=self.model_name,
             provider=self.provider_name,
+        )
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 800,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        resp = await self.chat(messages, temperature=temperature, max_tokens=max_tokens)
+        text = resp.text
+        idx = 0
+        n = len(text)
+        while idx < n:
+            end = min(n, idx + 24)
+            if end < n:
+                space_idx = text.rfind(" ", idx + 8, end)
+                if space_idx > idx:
+                    end = space_idx + 1
+            yield LLMStreamChunk(delta=text[idx:end])
+            idx = end
+            await asyncio.sleep(0)
+        yield LLMStreamChunk(
+            delta="",
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            done=True,
         )
 
     @staticmethod

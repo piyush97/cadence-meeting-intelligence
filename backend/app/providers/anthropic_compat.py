@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
+
 import httpx
 
-from app.providers.base import LLMProvider, LLMResponse
+from app.providers.base import LLMProvider, LLMResponse, LLMStreamChunk
 
 _ANTHROPIC_SUFFIXES = ("/messages", "/models")
 
@@ -127,4 +130,85 @@ class AnthropicCompatLLMProvider(LLMProvider):
             completion_tokens=int(usage.get("output_tokens") or 0),
             model=self.model_name,
             provider=self.provider_name,
+        )
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 800,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        system_text, turns = _prepare_anthropic_messages(messages)
+        headers = build_anthropic_headers(self.api_key, self.anthropic_version)
+        payload: dict = {
+            "model": self.model_name,
+            "messages": turns,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True,
+        }
+        if system_text:
+            payload["system"] = system_text
+
+        url = build_anthropic_endpoint(self.base_url, "messages")
+        stream_timeout = httpx.Timeout(connect=15.0, read=max(self.timeout, 90.0), write=30.0, pool=15.0)
+        prompt_tokens = 0
+        completion_tokens = 0
+        accumulated_chars = 0
+
+        async with httpx.AsyncClient(timeout=stream_timeout) as client:
+            async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                resp.raise_for_status()
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload_str = line[5:].strip()
+                    if not payload_str or payload_str == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(payload_str)
+                    except json.JSONDecodeError:
+                        continue
+
+                    ev_type = ev.get("type")
+                    if ev_type == "error":
+                        err_obj = ev.get("error") or {}
+                        raise ValueError(str(err_obj.get("message") or "Anthropic stream error"))
+                    if ev_type == "message_start":
+                        msg_usage = (ev.get("message") or {}).get("usage") or {}
+                        prompt_tokens = (
+                            int(msg_usage.get("input_tokens") or 0)
+                            + int(msg_usage.get("cache_creation_input_tokens") or 0)
+                            + int(msg_usage.get("cache_read_input_tokens") or 0)
+                        )
+                    elif ev_type == "content_block_delta":
+                        delta_obj = ev.get("delta") or {}
+                        if delta_obj.get("type") == "text_delta":
+                            text_piece = str(delta_obj.get("text") or "")
+                            if text_piece:
+                                accumulated_chars += len(text_piece)
+                                yield LLMStreamChunk(delta=text_piece)
+                    elif ev_type == "message_delta":
+                        delta_usage = ev.get("usage") or {}
+                        if delta_usage.get("output_tokens") is not None:
+                            completion_tokens = int(delta_usage.get("output_tokens") or 0)
+                        if delta_usage.get("input_tokens") is not None:
+                            prompt_tokens = (
+                                int(delta_usage.get("input_tokens") or 0)
+                                + int(delta_usage.get("cache_creation_input_tokens") or 0)
+                                + int(delta_usage.get("cache_read_input_tokens") or 0)
+                            )
+                    elif ev_type == "message_stop":
+                        break
+
+        if prompt_tokens == 0:
+            prompt_tokens = max(1, sum(len(m.get("content", "").split()) for m in messages))
+        if completion_tokens == 0 and accumulated_chars > 0:
+            completion_tokens = max(1, accumulated_chars // 4)
+        yield LLMStreamChunk(
+            delta="",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            done=True,
         )
