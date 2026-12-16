@@ -79,7 +79,7 @@ export async function getRuntimeInfo(): Promise<DesktopRuntimeInfo> {
       platform: 'web',
       os: navigator.platform || 'browser',
       arch: 'wasm/js',
-      version: '0.2.0',
+      version: '0.3.0',
     };
   }
   try {
@@ -90,7 +90,7 @@ export async function getRuntimeInfo(): Promise<DesktopRuntimeInfo> {
       platform: 'tauri-rust',
       os: 'desktop',
       arch: 'native',
-      version: '0.2.0',
+      version: '0.3.0',
     };
   }
 }

@@ -83,7 +83,7 @@ export function App() {
     platform: 'web',
     os: 'browser',
     arch: 'web',
-    version: '0.2.0',
+    version: '0.3.0',
   });
 
   const askInputRef = useRef<HTMLTextAreaElement | null>(null);
