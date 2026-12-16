@@ -142,22 +142,10 @@ async def _prepare_rag_turn(
     now_iso = datetime.now(UTC).isoformat()
     trace_id = f"tr_{uuid.uuid4().hex[:12]}"
 
+    # The conversation row is created lazily in _save_turn so no write
+    # transaction is held open while retrieval and LLM streaming run.
     if not conversation_id:
         conversation_id = f"conv_{uuid.uuid4().hex[:10]}"
-        title = query.strip()[:60] or "New conversation"
-        conn.execute(
-            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (conversation_id, title, now_iso, now_iso),
-        )
-    else:
-        existing_conv = conn.execute(
-            "SELECT id FROM conversations WHERE id = ?", (conversation_id,)
-        ).fetchone()
-        if not existing_conv:
-            conn.execute(
-                "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (conversation_id, query.strip()[:60] or "Conversation", now_iso, now_iso),
-            )
 
     history_rows = conn.execute(
         "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
@@ -538,6 +526,8 @@ async def stream_chat_pipeline(
     parts: list[str] = []
     prompt_tokens = 0
     completion_tokens = 0
+    provider_name = llm.provider_name
+    model_name = llm.model_name
 
     try:
         async for chunk in llm.chat_stream(prepared.chat_messages, temperature=0.2, max_tokens=800):
@@ -547,6 +537,8 @@ async def stream_chat_pipeline(
             if chunk.done:
                 prompt_tokens = chunk.prompt_tokens
                 completion_tokens = chunk.completion_tokens
+                provider_name = chunk.provider or provider_name
+                model_name = chunk.model or model_name
     except asyncio.CancelledError:
         conn.rollback()
         raise
@@ -557,8 +549,8 @@ async def stream_chat_pipeline(
         prepared,
         query=query,
         raw_text="".join(parts),
-        provider_name=llm.provider_name,
-        model_name=llm.model_name,
+        provider_name=provider_name,
+        model_name=model_name,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         llm_ms=llm_ms,
@@ -577,6 +569,13 @@ def _save_turn(
     trace_id: str,
     now_iso: str,
 ) -> str:
+    conn.execute(
+        """
+        INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at
+        """,
+        (conversation_id, query.strip()[:60] or "New conversation", now_iso, now_iso),
+    )
     user_msg_id = f"msg_{uuid.uuid4().hex[:10]}"
     asst_msg_id = f"msg_{uuid.uuid4().hex[:10]}"
     conn.execute(
@@ -599,10 +598,6 @@ def _save_turn(
             trace_id,
             now_iso,
         ),
-    )
-    conn.execute(
-        "UPDATE conversations SET updated_at = ? WHERE id = ?",
-        (now_iso, conversation_id),
     )
     return asst_msg_id
 

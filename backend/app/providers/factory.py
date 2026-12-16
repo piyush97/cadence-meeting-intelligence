@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,7 +11,7 @@ import numpy as np
 from app.config import Settings
 from app.logging_utils import get_logger
 from app.providers.anthropic_compat import AnthropicCompatLLMProvider
-from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse
+from app.providers.base import EmbeddingProvider, LLMProvider, LLMResponse, LLMStreamChunk
 from app.providers.gemini import GeminiEmbeddingProvider, GeminiLLMProvider
 from app.providers.local_hash import LocalExtractiveLLMProvider, LocalHashEmbeddingProvider
 from app.providers.openai_compat import OpenAICompatEmbeddingProvider, OpenAICompatLLMProvider
@@ -79,6 +80,45 @@ class ResilientLLMProvider(LLMProvider):
             return await self.fallback.chat(
                 messages, temperature=temperature, max_tokens=max_tokens
             )
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 800,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        """Stream from the primary; fall back only if it fails before the first delta."""
+        emitted = False
+        try:
+            async for chunk in self.primary.chat_stream(
+                messages, temperature=temperature, max_tokens=max_tokens
+            ):
+                if chunk.delta:
+                    emitted = True
+                if chunk.done:
+                    chunk.provider = chunk.provider or self.primary.provider_name
+                    chunk.model = chunk.model or self.primary.model_name
+                yield chunk
+            return
+        except Exception as exc:
+            if emitted:
+                raise
+            logger.warning(
+                "Primary LLM stream failed; falling back to local extractive provider",
+                extra={
+                    "extra_data": {
+                        "primary_provider": self.primary.provider_name,
+                        "error": _redact_error(exc),
+                    }
+                },
+            )
+        async for chunk in self.fallback.chat_stream(
+            messages, temperature=temperature, max_tokens=max_tokens
+        ):
+            if chunk.done:
+                chunk.provider = chunk.provider or self.fallback.provider_name
+                chunk.model = chunk.model or self.fallback.model_name
+            yield chunk
 
 
 class ResilientEmbeddingProvider(EmbeddingProvider):

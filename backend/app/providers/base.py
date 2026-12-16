@@ -24,6 +24,10 @@ class LLMStreamChunk:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     done: bool = False
+    # Set on the final chunk when the answering provider differs from the
+    # wrapper's nominal one (e.g. resilient fallback to the local provider).
+    provider: str = ""
+    model: str = ""
 
 
 class LLMProvider(ABC):

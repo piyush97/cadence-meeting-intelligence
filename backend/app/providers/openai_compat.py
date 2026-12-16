@@ -122,6 +122,8 @@ class OpenAICompatLLMProvider(LLMProvider):
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            # Ask for a final usage chunk so traces carry real token counts.
+            "stream_options": {"include_usage": True},
         }
         stream_timeout = httpx.Timeout(connect=15.0, read=max(self.timeout, 90.0), write=30.0, pool=15.0)
         prompt_tokens = 0
