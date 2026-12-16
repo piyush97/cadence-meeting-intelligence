@@ -1,14 +1,14 @@
 # Cadence: Meeting Intelligence System
 
 <p align="center">
-  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_aarch64.dmg"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS-Intel-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
-  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_amd64.AppImage"><img alt="Download for Linux (AppImage)" src="https://img.shields.io/badge/Linux-AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence_0.3.1_aarch64.dmg"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence_0.3.1_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS-Intel-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence_0.3.1_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence_0.3.1_amd64.AppImage"><img alt="Download for Linux (AppImage)" src="https://img.shields.io/badge/Linux-AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black"></a>
 </p>
 
 <p align="center">
-  Also on Linux: <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_amd64.deb">.deb</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence-0.3.0-1.x86_64.rpm">.rpm</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/cadence-0.3.0-1-x86_64.pkg.tar.zst">Arch</a> · Website: <a href="https://piyush97.github.io/cadence-meeting-intelligence/">piyush97.github.io/cadence-meeting-intelligence</a>
+  Also on Linux: <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence_0.3.1_amd64.deb">.deb</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/Cadence-0.3.1-1.x86_64.rpm">.rpm</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.1/cadence-0.3.1-1-x86_64.pkg.tar.zst">Arch</a> · Website: <a href="https://piyush97.github.io/cadence-meeting-intelligence/">piyush97.github.io/cadence-meeting-intelligence</a>
 </p>
 
 Cadence is an open-source meeting intelligence app. The backend runs on FastAPI and SQLite (`FTS5` plus stored float32 vectors), the web UI uses React, TypeScript, and Tailwind CSS, and an optional Rust Tauri v2 shell packages the same interface for Linux, macOS, and Windows.

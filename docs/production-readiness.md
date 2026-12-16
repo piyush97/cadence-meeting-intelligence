@@ -1,6 +1,6 @@
 # Production Readiness Check
 
-Current status for single-node Docker, self-hosted container deployment, and standalone desktop distribution (`v0.3.0`).
+Current status for single-node Docker, self-hosted container deployment, and standalone desktop distribution (`v0.3.1`).
 
 ## Verified in this repository
 

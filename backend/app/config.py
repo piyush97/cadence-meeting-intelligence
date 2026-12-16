@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Cadence Meeting Intelligence"
-    app_version: str = "0.3.0"
+    app_version: str = "0.3.1"
 
     cadence_db_path: str = "./data/cadence.db"
     cadence_provider: ProviderMode = "auto"
