@@ -1,6 +1,6 @@
 [package]
 name = "cadence-desktop"
-version = "0.3.0"
+version = "0.3.1"
 description = "Lightweight cross-platform Rust/Tauri desktop shell for Cadence Meeting Intelligence"
 authors = ["Piyush Mehta"]
 license = "MIT"

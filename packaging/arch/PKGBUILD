@@ -1,6 +1,6 @@
 # Maintainer: Piyush Mehta <hello@piyushmehta.com>
 pkgname=cadence
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Cross-platform Meeting Intelligence System with hybrid RAG, citations, and trace observability"
 arch=('x86_64')
