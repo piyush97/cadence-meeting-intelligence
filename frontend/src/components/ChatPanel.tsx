@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -7,7 +6,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { ArrowUp, ArrowUpRight, ChevronDown, RotateCcw, Square } from 'lucide-react';
+import { ArrowUp, ChevronDown, RotateCcw, Square } from 'lucide-react';
+import { renderFormattedText } from './FormattedAnswer';
 import type { ChatMessage, Citation, MeetingSummary, QueryTrace } from '../types/api';
 
 interface ChatPanelProps {
@@ -33,122 +33,6 @@ const STARTER_PROMPTS = [
   'What database and Redis decisions did the team lock in Q4 Architecture Review?',
   'Which action items were assigned to Devon Park across meetings?',
 ];
-
-function renderFormattedText(
-  text: string,
-  citations: Citation[],
-  onClickCitation: (c: Citation) => void,
-) {
-  const citeMap = new Map(citations.map((c) => [c.citation_key, c]));
-  const lines = text.split('\n');
-
-  const renderInline = (line: string) => {
-    const parts = line.split(/(\[C\d+\]|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
-    return parts.map((part, idx) => {
-      const citeMatch = /^\[(C\d+)\]$/.exec(part);
-      if (citeMatch) {
-        const key = citeMatch[1];
-        const cit = citeMap.get(key);
-        if (cit) {
-          return (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => onClickCitation(cit)}
-              title={`${cit.meeting_title} · ${cit.speaker} (${cit.timestamp_label})`}
-              className="inline-flex items-center gap-0.5 mx-0.5 px-2 py-0.5 rounded-full text-[12px] font-mono-tabular font-semibold align-baseline press-scale"
-              style={{
-                backgroundColor: 'var(--accent-blue-soft)',
-                color: 'var(--accent-blue)',
-              }}
-            >
-              {key} · {cit.timestamp_label}
-              <ArrowUpRight className="w-3 h-3" />
-            </button>
-          );
-        }
-      }
-      const boldMatch = /^\*\*([^*]+)\*\*$/.exec(part);
-      if (boldMatch) {
-        return (
-          <strong key={idx} className="font-semibold">
-            {boldMatch[1]}
-          </strong>
-        );
-      }
-      const italicMatch = /^\*([^*]+)\*$/.exec(part);
-      if (italicMatch) {
-        return (
-          <em key={idx} className="italic text-[14px]" style={{ color: 'var(--ink-muted)' }}>
-            {italicMatch[1]}
-          </em>
-        );
-      }
-      const codeMatch = /^`([^`]+)`$/.exec(part);
-      if (codeMatch) {
-        return (
-          <code
-            key={idx}
-            className="font-mono-tabular text-[14px] px-1.5 py-0.5 rounded-[5px]"
-            style={{ backgroundColor: 'var(--bg-parchment)' }}
-          >
-            {codeMatch[1]}
-          </code>
-        );
-      }
-      return <Fragment key={idx}>{part}</Fragment>;
-    });
-  };
-
-  return (
-    <div
-      className="space-y-2.5 text-[17px] leading-[1.47]"
-      style={{ letterSpacing: '-0.015em', color: 'var(--ink-primary)' }}
-    >
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1" />;
-        if (/^---+$/.test(trimmed)) {
-          return (
-            <hr
-              key={i}
-              className="my-3 border-0 border-t"
-              style={{ borderColor: 'var(--border-soft)' }}
-            />
-          );
-        }
-        const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed);
-        if (headingMatch) {
-          return (
-            <h3
-              key={i}
-              className="text-[17px] font-semibold pt-2 m-0 font-display-tight"
-              style={{ color: 'var(--ink-primary)' }}
-            >
-              {renderInline(headingMatch[1])}
-            </h3>
-          );
-        }
-        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-          return (
-            <div key={i} className="flex items-start gap-2.5 pl-1">
-              <span
-                className="mt-[10px] w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: 'var(--ink-muted)' }}
-              />
-              <div className="flex-1">{renderInline(trimmed.slice(2))}</div>
-            </div>
-          );
-        }
-        return (
-          <p key={i} className="m-0">
-            {renderInline(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
 
 export function ChatPanel({
   messages,

@@ -1,6 +1,17 @@
 # Cadence: Meeting Intelligence System
 
-Cadence is an open-source meeting intelligence app (Option 3). The backend runs on FastAPI and SQLite (`FTS5` plus stored float32 vectors), the web UI uses React, TypeScript, and Tailwind CSS, and an optional Rust Tauri v2 shell packages the same interface for Linux, macOS, and Windows.
+<p align="center">
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_aarch64.dmg"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS-Intel-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-Download-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_amd64.AppImage"><img alt="Download for Linux (AppImage)" src="https://img.shields.io/badge/Linux-AppImage-FCC624?style=for-the-badge&logo=linux&logoColor=black"></a>
+</p>
+
+<p align="center">
+  Also on Linux: <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence_0.3.0_amd64.deb">.deb</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/Cadence-0.3.0-1.x86_64.rpm">.rpm</a> · <a href="https://github.com/piyush97/cadence-meeting-intelligence/releases/download/v0.3.0/cadence-0.3.0-1-x86_64.pkg.tar.zst">Arch</a> · Website: <a href="https://piyush97.github.io/cadence-meeting-intelligence/">piyush97.github.io/cadence-meeting-intelligence</a>
+</p>
+
+Cadence is an open-source meeting intelligence app. The backend runs on FastAPI and SQLite (`FTS5` plus stored float32 vectors), the web UI uses React, TypeScript, and Tailwind CSS, and an optional Rust Tauri v2 shell packages the same interface for Linux, macOS, and Windows.
 
 Upload or paste meeting transcripts (`.txt`, `.md`, `.vtt`, `.srt`), record meetings directly inside the app via microphone, or upload audio recordings (`.mp3`, `.wav`, `.m4a`, `.mp4`, `.webm`). Cadence parses speaker turns, extracts decisions and action items, answers questions across meetings with clickable timestamp citations, and lets you plug in your own OpenAI-compatible or Anthropic-compatible backend URLs and keys (OpenAI, Anthropic, OpenRouter, CLIProxyAPI, Gemini, Ollama, or custom endpoints) straight from Settings.
 
@@ -28,7 +39,7 @@ Main 3-pane workspace:
 
 ## How to run Cadence
 
-Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you configure OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically and falls back cleanly to local mode if a remote endpoint is unreachable.
+Cadence runs without API keys. On first start, it seeds four engineering meeting transcripts from `backend/sample_data/` and runs on a deterministic local retrieval and synthesis engine. If you configure OpenAI, Google Gemini, 9Router, or Ollama in `.env`, it switches to that provider automatically and falls back to local mode if a remote endpoint is unreachable.
 
 ### Standalone desktop installers (Windows, macOS, Linux)
 
@@ -124,7 +135,7 @@ Only one instance runs at a time; launching it again focuses the existing window
 
 ### Configuring AI providers (In-App BYOK or `.env`)
 
-Click **Settings -> AI Connections** inside Cadence (desktop or web) to bring your own keys and endpoints without editing config files — presets include **Local (Offline)**, **OpenAI**, **Anthropic**, **OpenRouter**, **CLIProxyAPI**, **Google Gemini**, **Ollama**, and **Custom** (both OpenAI-compatible `/chat/completions` and Anthropic-compatible `/v1/messages`). You can test connections, fetch available models from your endpoint, and configure **Audio Transcription** (Whisper-compatible `/audio/transcriptions`, multimodal chat audio via `/chat/completions` for OpenRouter, CLIProxyAPI, Gemini, or GPT-4o audio models, or native Gemini) and **Embeddings** independently.
+Open **Settings -> AI Connections** in Cadence (desktop or web) to add your own keys and endpoints without editing config files. The presets are **Local (Offline)**, **OpenAI**, **Anthropic**, **OpenRouter**, **CLIProxyAPI**, **Google Gemini**, **Ollama**, and **Custom**, which accepts both OpenAI-compatible `/chat/completions` and Anthropic-compatible `/v1/messages` endpoints. You can test a connection, fetch the models your endpoint offers, and set up **Audio Transcription** and **Embeddings** separately. Transcription can use a Whisper-compatible `/audio/transcriptions` endpoint, a multimodal chat-audio model over `/chat/completions` (OpenRouter, CLIProxyAPI, Gemini, or GPT-4o audio models), or native Gemini.
 
 For environment-variable defaults via `.env`:
 
@@ -139,7 +150,7 @@ For environment-variable defaults via `.env`:
 ### First 2-minute walkthrough
 
 1. Open `http://localhost:5173` (local dev) or `http://localhost:3000` (Docker). Four sample meetings are already indexed in the left rail.
-2. Click one of the suggested prompts in the right chat pane — or ask your own cross-meeting question, such as *"What caused the Stripe webhook timeout and what did the team decide?"*
+2. Click one of the suggested prompts in the right chat pane, or ask your own cross-meeting question, such as *"What caused the Stripe webhook timeout and what did the team decide?"*
 3. Click any inline `[C1 · 03:10]` citation chip in the answer to jump straight to that meeting and highlight the cited speaker turn.
 4. Click **Inspect trace** under any answer (or **RAG trace** in the top bar) to view stage-by-stage latencies, guardrail status, token budget usage, and the BM25, vector, and RRF rank breakdown for every retrieved chunk.
 5. Switch to the **Decisions & actions** tab to review extracted decisions and check off action items, or click **Ingest transcript / audio** to upload a `.txt`, `.vtt`, `.srt`, `.md`, or audio file.
@@ -262,8 +273,8 @@ docker compose config -q
 
 GitHub Actions automates validation, container publishing, and installer builds across three workflows:
 
-- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — Ruff lint, 47 pytest tests, the 12-case local RAG eval gate, frontend `tsc -b && vite build`, Rust `cargo check` + `cargo test` + `cargo clippy -D warnings`, and a live `docker compose up -d --build` smoke test.
-- **CD ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)):** Runs on merges to `main` and version tags (`v*`) — gates on tests and evals, then publishes `ghcr.io/<owner>/cadence-backend` and `ghcr.io/<owner>/cadence-frontend` container images to GitHub Container Registry (and triggers `secrets.DEPLOY_WEBHOOK_URL` if configured).
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main`: Ruff lint, 47 pytest tests, the 12-case local RAG eval gate, frontend `tsc -b && vite build`, Rust `cargo check` + `cargo test` + `cargo clippy -D warnings`, and a live `docker compose up -d --build` smoke test.
+- **CD ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)):** Runs on merges to `main` and on version tags (`v*`). It gates on tests and evals, then publishes the `ghcr.io/<owner>/cadence-backend` and `ghcr.io/<owner>/cadence-frontend` images to GitHub Container Registry and calls `secrets.DEPLOY_WEBHOOK_URL` if it is set.
 - **Desktop Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Builds bundled installers on `v*` tags across Windows, macOS, Debian, Fedora/RHEL, AppImage, and Arch Linux.
 
 For the full production hardening verification and multi-tenant launch checklist, see [`docs/production-readiness.md`](docs/production-readiness.md).
@@ -285,7 +296,8 @@ For the full production hardening verification and multi-tenant launch checklist
 
 What I enforced:
 - Strict TypeScript (`tsc -b`), Pydantic v2 schemas, `Annotated` FastAPI dependencies, and Ruff (`E, F, I, UP, B`) with zero lint errors.
-- 47 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, citation verification, provider fallback, and a regression test that the stream holds no SQLite write lock), CORS/request-ID headers, and the full HTTP lifecycle. On top of that, the 12-case RAG eval harness, Rust unit tests for the CLI/control protocol, and GitHub Actions CI/CD.
+- 47 unit and FastAPI integration tests (`pytest`) covering transcript parsing, turn-aware chunking, FTS5 query sanitization, RRF filtering, guardrails, provider settings and secret redaction, audio transcription modes, SSE streaming (event order, citation verification, provider fallback, and a regression test that the stream holds no SQLite write lock), CORS/request-ID headers, and the full HTTP lifecycle.
+- The 12-case RAG eval harness, Rust unit tests for the CLI and control-socket protocol, and GitHub Actions CI/CD that runs all of it.
 - Native `<dialog>` modals (`showModal()`, `closedby="any"` with a pointer-bounds fallback, `overscroll-behavior: contain`), IME-safe `Enter` submission in chat, system/light/dark `color-scheme` support, and visible `:focus-visible` focus rings.
 - Multi-stage Nginx frontend build and a Python 3.12 `uv` backend image with `ffmpeg` and container healthchecks.
 

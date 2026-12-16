@@ -34,6 +34,7 @@ import {
   showMainWindow,
 } from '../lib/platform';
 import type { Citation } from '../types/api';
+import { renderFormattedText } from './FormattedAnswer';
 
 type LauncherMode = 'dictate' | 'ask';
 type DictatePhase = 'idle' | 'recording' | 'transcribing' | 'ready';
@@ -64,6 +65,8 @@ export function QuickLauncherWindow() {
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [askStopped, setAskStopped] = useState(false);
+  // Verification outcome of the final `done` event, shown like the main chat footer.
+  const [askVerdict, setAskVerdict] = useState<'grounded' | 'abstained' | 'blocked' | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -392,6 +395,7 @@ export function QuickLauncherWindow() {
     setAskError(null);
     setAskStopped(false);
     setAnswer('');
+    setAskVerdict(null);
     setCitations([]);
 
     try {
@@ -403,6 +407,9 @@ export function QuickLauncherWindow() {
         onDone: (resp) => {
           setAnswer(resp.answer);
           setCitations(resp.citations);
+          setAskVerdict(
+            !resp.trace.guardrails.input_passed ? 'blocked' : resp.trace.abstained ? 'abstained' : 'grounded',
+          );
         },
       });
       if (finalResp === null) {
@@ -751,8 +758,8 @@ export function QuickLauncherWindow() {
             </div>
           )}
           {answer && (
-            <div className="text-[14px] leading-relaxed whitespace-pre-wrap">
-              {answer}
+            <div>
+              {renderFormattedText(answer, citations, handleCitationClick, 'text-[14px] leading-relaxed')}
               {asking && (
                 <span
                   aria-hidden="true"
@@ -760,6 +767,20 @@ export function QuickLauncherWindow() {
                   style={{ backgroundColor: 'var(--accent-blue)' }}
                 />
               )}
+            </div>
+          )}
+          {askVerdict && !asking && (
+            <div
+              className="text-[11px] font-semibold"
+              style={{
+                color: askVerdict === 'blocked' ? 'var(--accent-danger)' : 'var(--ink-muted)',
+              }}
+            >
+              {askVerdict === 'blocked'
+                ? 'Blocked by guardrail'
+                : askVerdict === 'abstained'
+                  ? 'Abstained — insufficient transcript evidence'
+                  : `Grounded · ${citations.length} source${citations.length === 1 ? '' : 's'}`}
             </div>
           )}
           {askStopped && (
